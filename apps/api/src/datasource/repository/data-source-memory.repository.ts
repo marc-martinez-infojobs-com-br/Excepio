@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { STATUS_ID } from '@excepio/shared';
 import type {
   CreateDataSourceData,
+  DataSourceCheck,
   DataSourceRecord,
   DataSourceRepository,
   UpdateDataSourceData,
@@ -78,6 +79,12 @@ export class DataSourceMemoryRepository implements DataSourceRepository {
 
   async activate(id: string): Promise<DataSourceRecord | null> {
     return this.setStatus(id, STATUS_ID.ACTIVE);
+  }
+
+  async updateLastCheck(id: string, check: DataSourceCheck): Promise<void> {
+    const record = this.dataSources.get(id);
+    if (!record) return;
+    this.dataSources.set(id, { ...record, ...check });
   }
 
   private setStatus(id: string, statusId: number): DataSourceRecord | null {

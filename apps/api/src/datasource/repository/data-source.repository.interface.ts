@@ -18,6 +18,13 @@ export type UpdateDataSourceData = Omit<CreateDataSourceDto, 'password'> & {
   passwordEncrypted?: string;
 };
 
+/** Resultado de la última prueba de conexión. */
+export type DataSourceCheck = {
+  lastCheckAt: string;
+  lastCheckOk: boolean;
+  lastCheckError: string | null;
+};
+
 /**
  * Interfaz del repositorio de DataSource.
  */
@@ -56,6 +63,13 @@ export interface DataSourceRepository {
    * @returns La fuente activada o null si no existe
    */
   activate(id: string): Promise<DataSourceRecord | null>;
+
+  /**
+   * Guarda el resultado de la última prueba de conexión.
+   * No modifica updatedAt: forma parte de la clave del pool de conexiones y
+   * solo debe cambiar cuando cambia la configuración.
+   */
+  updateLastCheck(id: string, check: DataSourceCheck): Promise<void>;
 }
 
 /**

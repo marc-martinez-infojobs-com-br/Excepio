@@ -21,13 +21,18 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  ConnectionTestRequestSchema,
+  ConnectionTestResponseSchema,
   CreateDataSourceSchema,
   DataSourceSchema,
+  DataSourceUnavailableErrorSchema,
   UpdateDataSourceSchema,
   UserRole,
   z,
 } from '@excepio/shared';
 import type {
+  ConnectionTestRequestDto,
+  ConnectionTestResponseDto,
   CreateDataSourceDto,
   DataSourceDto,
   UpdateDataSourceDto,
@@ -41,6 +46,8 @@ import { DataSourceService } from '@datasource/data-source.service';
 
 const DATA_SOURCE_RESPONSE = toOpenApiSchema(DataSourceSchema, 'output');
 const DATA_SOURCE_LIST_RESPONSE = toOpenApiSchema(z.array(DataSourceSchema), 'output');
+const CONNECTION_TEST_RESPONSE = toOpenApiSchema(ConnectionTestResponseSchema, 'output');
+const UNAVAILABLE_RESPONSE = toOpenApiSchema(DataSourceUnavailableErrorSchema, 'output');
 
 const ID_PARAM = { name: 'id', type: 'string', format: 'uuid', description: 'ID de la fuente' };
 
@@ -67,6 +74,24 @@ export class DataSourceController {
   @ApiResponse({ status: 200, description: 'Lista de fuentes', schema: DATA_SOURCE_LIST_RESPONSE })
   async findAll(): Promise<DataSourceDto[]> {
     return this.dataSourceService.findAll();
+  }
+
+  @Post('test-connection')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Probar una configuración sin guardar',
+    description:
+      'Usa una conexión temporal. Con dataSourceId y sin contraseña se usa la contraseña guardada. No modifica la fuente.',
+  })
+  @ApiBody({ schema: toOpenApiSchema(ConnectionTestRequestSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Conexión correcta', schema: CONNECTION_TEST_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos (errores por campo)' })
+  @ApiResponse({ status: 404, description: 'dataSourceId no encontrado o eliminado' })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async testConnection(
+    @Body(new ZodValidationPipe(ConnectionTestRequestSchema)) dto: ConnectionTestRequestDto,
+  ): Promise<ConnectionTestResponseDto> {
+    return this.dataSourceService.testConnection(dto);
   }
 
   @Get(':id')
@@ -123,5 +148,19 @@ export class DataSourceController {
   @ApiResponse({ status: 404, description: 'Fuente no encontrada' })
   async activate(@Param('id', ParseUUIDPipe) id: string): Promise<DataSourceDto> {
     return this.dataSourceService.activate(id);
+  }
+
+  @Post(':id/test')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Probar una fuente guardada',
+    description: 'Guarda el resultado en lastCheckAt, lastCheckOk y lastCheckError.',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Conexión correcta', schema: CONNECTION_TEST_RESPONSE })
+  @ApiResponse({ status: 404, description: 'Fuente no encontrada o eliminada' })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async test(@Param('id', ParseUUIDPipe) id: string): Promise<ConnectionTestResponseDto> {
+    return this.dataSourceService.test(id);
   }
 }

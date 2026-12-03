@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   ConnectionConfigSchema,
+  ConnectionTestRequestSchema,
+  ConnectionTestResponseSchema,
   CreateDataSourceSchema,
+  DATA_SOURCE_UNAVAILABLE,
   DataSourceSchema,
   DataSourceSummarySchema,
+  DataSourceUnavailableErrorSchema,
   PreviewRequestSchema,
   UpdateDataSourceSchema,
 } from '../data-source.dto';
@@ -295,5 +299,68 @@ describe('PreviewRequestSchema', () => {
     const result = PreviewRequestSchema.safeParse(rest);
     expect(result.success).toBe(false);
     expect(issuePaths(result)).toContain('password');
+  });
+});
+
+describe('ConnectionTestRequestSchema', () => {
+  const { password: _omit, ...withoutPassword } = validConnection;
+
+  it('should accept an unsaved connection with password', () => {
+    expect(ConnectionTestRequestSchema.safeParse(validConnection).success).toBe(true);
+  });
+
+  it('should accept a saved data source id without password', () => {
+    const result = ConnectionTestRequestSchema.safeParse({
+      ...withoutPassword,
+      dataSourceId: '550e8400-e29b-41d4-a716-446655440000',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('should require the password when there is no data source id', () => {
+    const result = ConnectionTestRequestSchema.safeParse(withoutPassword);
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toContain('password');
+  });
+
+  it('should reject an invalid data source id', () => {
+    const result = ConnectionTestRequestSchema.safeParse({ ...validConnection, dataSourceId: '1' });
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toContain('dataSourceId');
+  });
+});
+
+describe('ConnectionTestResponseSchema', () => {
+  it('should accept the compatibility level and product version', () => {
+    const result = ConnectionTestResponseSchema.safeParse({
+      compatibilityLevel: 100,
+      productVersion: '16.0.4325.4',
+    });
+    expect(result.success).toBe(true);
+  });
+});
+
+describe('DataSourceUnavailableErrorSchema', () => {
+  const error = {
+    statusCode: 503,
+    error: 'Service Unavailable',
+    code: DATA_SOURCE_UNAVAILABLE,
+    reason: 'LOGIN_FAILED',
+    dataSourceName: 'BRA – Logs',
+    message: 'Login failed',
+  };
+
+  it('should accept a 503 error with a known reason', () => {
+    expect(DataSourceUnavailableErrorSchema.safeParse(error).success).toBe(true);
+  });
+
+  it('should accept an error without data source name (unsaved configuration)', () => {
+    const result = DataSourceUnavailableErrorSchema.safeParse({ ...error, dataSourceName: null });
+    expect(result.success).toBe(true);
+  });
+
+  it('should reject an unknown reason', () => {
+    const result = DataSourceUnavailableErrorSchema.safeParse({ ...error, reason: 'BOOM' });
+    expect(result.success).toBe(false);
   });
 });

@@ -7,6 +7,9 @@ import type { CreateDataSourceDto, UpdateDataSourceDto } from '@excepio/shared';
 import { DataSourceService } from '@datasource/data-source.service';
 import { DataSourceMemoryRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
+import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
+import { DataSourceUnavailableError } from '@datasource/connection/data-source-unavailable.error';
+import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
 
 const PASSWORD = 'Sup3r-Secret!';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -42,6 +45,7 @@ describe('DataSourceService', () => {
   let service: DataSourceService;
   let repository: DataSourceMemoryRepository;
   let cipher: CredentialCipherService;
+  let fake: FakeMssqlDriver;
 
   // Comprueba que en la respuesta no aparece la contraseña de ninguna forma
   const expectNoPassword = (value: unknown) => {
@@ -58,7 +62,8 @@ describe('DataSourceService', () => {
       get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
     } as ConfigService);
     repository = new DataSourceMemoryRepository();
-    service = new DataSourceService(repository, cipher);
+    fake = new FakeMssqlDriver();
+    service = new DataSourceService(repository, cipher, new MssqlConnectionFactory(fake.driver));
   });
 
   describe('create', () => {
@@ -211,6 +216,152 @@ describe('DataSourceService', () => {
 
     it('Given_UnknownId_When_Activate_Then_ThrowsNotFound', async () => {
       await expect(service.activate(UNKNOWN_ID)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('testConnection (unsaved configuration)', () => {
+    const { host, port, database, username, password, encrypt, trustServerCertificate } =
+      createDto;
+    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
+
+    it('Given_ReachableServer_When_TestConnection_Then_ReturnsCompatibilityLevel', async () => {
+      const result = await service.testConnection(connection);
+
+      expect(result).toEqual(PROBE_RESULT);
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+      expect(fake.lastPool.closed).toBe(true);
+    });
+
+    it('Given_DataSourceIdWithoutPassword_When_TestConnection_Then_UsesStoredPassword', async () => {
+      const created = await service.create(createDto);
+      const { password: _p, ...withoutPassword } = connection;
+
+      await service.testConnection({ ...withoutPassword, dataSourceId: created.id });
+
+      const testPool = fake.lastPool;
+      expect(testPool.config.password).toBe(PASSWORD);
+      expect(testPool.closed).toBe(true);
+    });
+
+    it('Given_DataSourceIdAndNewPassword_When_TestConnection_Then_UsesNewPassword', async () => {
+      const created = await service.create(createDto);
+
+      await service.testConnection({ ...connection, password: 'Other', dataSourceId: created.id });
+
+      expect(fake.lastPool.config.password).toBe('Other');
+    });
+
+    it('Given_UnknownDataSourceId_When_TestConnection_Then_ThrowsNotFound', async () => {
+      const { password: _p, ...withoutPassword } = connection;
+
+      await expect(
+        service.testConnection({ ...withoutPassword, dataSourceId: UNKNOWN_ID }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('Given_BadCredentials_When_TestConnection_Then_Throws503WithoutPassword', async () => {
+      fake.failConnect(driverErrors.login());
+
+      const error = await service.testConnection(connection).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(DataSourceUnavailableError);
+      expect(JSON.stringify((error as DataSourceUnavailableError).getResponse())).not.toContain(
+        PASSWORD,
+      );
+    });
+
+    it('Given_TestConnection_When_Done_Then_DoesNotChangeSavedSources', async () => {
+      const created = await service.create(createDto);
+
+      await service.testConnection({ ...connection, dataSourceId: created.id });
+
+      expect((await service.findById(created.id)).lastCheckAt).toBeNull();
+    });
+  });
+
+  describe('test (saved source)', () => {
+    it('Given_ReachableServer_When_Test_Then_ReturnsResultAndStoresSuccessfulCheck', async () => {
+      const created = await service.create(createDto);
+
+      const result = await service.test(created.id);
+
+      const after = await service.findById(created.id);
+      expect(result).toEqual(PROBE_RESULT);
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+      expect(after.lastCheckOk).toBe(true);
+      expect(after.lastCheckError).toBeNull();
+      expect(after.lastCheckAt).not.toBeNull();
+    });
+
+    it('Given_BadCredentials_When_Test_Then_Throws503AndStoresFailedCheck', async () => {
+      const created = await service.create(createDto);
+      fake.failConnect(driverErrors.login());
+
+      const error = await service.test(created.id).catch((e: unknown) => e);
+
+      const after = await service.findById(created.id);
+      expect(error).toBeInstanceOf(DataSourceUnavailableError);
+      expect((error as DataSourceUnavailableError).getResponse()).toEqual(
+        expect.objectContaining({ reason: 'LOGIN_FAILED', dataSourceName: createDto.name }),
+      );
+      expect(after.lastCheckOk).toBe(false);
+      expect(after.lastCheckError).toEqual(expect.any(String));
+      expect(after.lastCheckError).not.toContain(PASSWORD);
+      expect(after.lastCheckError).not.toContain('Login failed for user');
+    });
+
+    it('Given_FailedCheck_When_TestSucceeds_Then_ClearsTheError', async () => {
+      const created = await service.create(createDto);
+      fake.failConnect(driverErrors.refused());
+      await service.test(created.id).catch(() => undefined);
+
+      fake.succeed();
+      await service.test(created.id);
+
+      const after = await service.findById(created.id);
+      expect(after.lastCheckOk).toBe(true);
+      expect(after.lastCheckError).toBeNull();
+    });
+
+    it('Given_TwoTests_When_Test_Then_ReusesThePool', async () => {
+      const created = await service.create(createDto);
+
+      await service.test(created.id);
+      await service.test(created.id);
+
+      expect(fake.pools).toHaveLength(1);
+      expect((await service.findById(created.id)).updatedAt).toBe(created.updatedAt);
+    });
+
+    it('Given_UnknownId_When_Test_Then_ThrowsNotFound', async () => {
+      await expect(service.test(UNKNOWN_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('Given_DeletedId_When_Test_Then_ThrowsNotFound', async () => {
+      const created = await service.create(createDto);
+      await service.delete(created.id);
+
+      await expect(service.test(created.id)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('pool release', () => {
+    it('Given_OpenPool_When_Update_Then_ClosesThePool', async () => {
+      const created = await service.create(createDto);
+      await service.test(created.id);
+
+      await service.update(created.id, updateWithoutPassword);
+
+      expect(fake.lastPool.closed).toBe(true);
+    });
+
+    it('Given_OpenPool_When_Delete_Then_ClosesThePool', async () => {
+      const created = await service.create(createDto);
+      await service.test(created.id);
+
+      await service.delete(created.id);
+
+      expect(fake.lastPool.closed).toBe(true);
     });
   });
 });

@@ -213,22 +213,82 @@ export const DistinctValueSchema = z.object({
 export type DistinctValue = z.infer<typeof DistinctValueSchema>;
 
 // ============================================
+// Configuración sin guardar (prueba de conexión, introspección, vista previa)
+// Con dataSourceId y sin contraseña se usa la contraseña guardada.
+// ============================================
+
+const UnsavedConnectionShape = {
+  dataSourceId: z.string().uuid().optional(),
+  ...ConnectionConfigSchema.shape,
+  password: ConnectionConfigSchema.shape.password.optional(),
+};
+
+function requirePasswordWithoutDataSourceId(
+  data: { dataSourceId?: string; password?: string },
+  ctx: z.RefinementCtx,
+) {
+  if (!data.dataSourceId && data.password === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Contraseña obligatoria', path: ['password'] });
+  }
+}
+
+// ============================================
+// Prueba de conexión
+// ============================================
+
+export const ConnectionTestRequestSchema = z
+  .object(UnsavedConnectionShape)
+  .superRefine(requirePasswordWithoutDataSourceId);
+
+export type ConnectionTestRequestDto = z.infer<typeof ConnectionTestRequestSchema>;
+
+export const ConnectionTestResponseSchema = z.object({
+  compatibilityLevel: z.number().int(),
+  productVersion: z.string(),
+});
+
+export type ConnectionTestResponseDto = z.infer<typeof ConnectionTestResponseSchema>;
+
+// ============================================
+// Error 503: fuente inaccesible
+// ============================================
+
+export const DATA_SOURCE_UNAVAILABLE = 'DATA_SOURCE_UNAVAILABLE';
+
+// Motivo normalizado, para que la web muestre el aviso traducido
+export const DataSourceUnavailableReasonSchema = z.enum([
+  'LOGIN_FAILED',
+  'TIMEOUT',
+  'UNREACHABLE',
+  'CERTIFICATE',
+  'UNKNOWN',
+]);
+
+export type DataSourceUnavailableReason = z.infer<typeof DataSourceUnavailableReasonSchema>;
+
+export const DataSourceUnavailableErrorSchema = z.object({
+  statusCode: z.literal(503),
+  error: z.string(),
+  code: z.literal(DATA_SOURCE_UNAVAILABLE),
+  reason: DataSourceUnavailableReasonSchema,
+  // null cuando se prueba una configuración sin guardar
+  dataSourceName: z.string().nullable(),
+  // Mensaje saneado: nunca incluye la contraseña ni el mensaje original del driver
+  message: z.string(),
+});
+
+export type DataSourceUnavailableErrorDto = z.infer<typeof DataSourceUnavailableErrorSchema>;
+
+// ============================================
 // Vista previa
 // ============================================
 
-// Configuración sin guardar. Con dataSourceId y sin contraseña se usa la guardada.
 export const PreviewRequestSchema = z
   .object({
-    dataSourceId: z.string().uuid().optional(),
-    ...ConnectionConfigSchema.shape,
-    password: ConnectionConfigSchema.shape.password.optional(),
+    ...UnsavedConnectionShape,
     ...TableMappingSchema.shape,
   })
-  .superRefine((data, ctx) => {
-    if (!data.dataSourceId && data.password === undefined) {
-      ctx.addIssue({ code: 'custom', message: 'Contraseña obligatoria', path: ['password'] });
-    }
-  });
+  .superRefine(requirePasswordWithoutDataSourceId);
 
 export type PreviewRequestDto = z.infer<typeof PreviewRequestSchema>;
 

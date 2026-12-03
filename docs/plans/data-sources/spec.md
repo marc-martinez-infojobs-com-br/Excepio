@@ -11,7 +11,7 @@ Hoy la web solo muestra las excepciones guardadas en el PostgreSQL de Excepio. Q
 
 | Fase | Contenido | Resultado visible | Progreso |
 |------|-----------|-------------------|----------|
-| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 4/12 |
+| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 5/12 |
 | 2 | Selector, listado y detalle | Cualquier usuario elige la fuente en la cabecera; `/issues` e `/issues/[id]` funcionan con fuentes externas. El dashboard muestra un aviso si la fuente es externa | 0/7 |
 | 3 | Dashboard | `/dashboard` completo funciona con cualquier fuente | 0/6 |
 | 4 | Pendientes | Mejoras independientes y temas aplazados | 0/9 |

@@ -9,6 +9,7 @@ import type {
 import { PrismaService } from '@app/prisma/prisma.service';
 import type {
   CreateDataSourceData,
+  DataSourceCheck,
   DataSourceRecord,
   DataSourceRepository,
   UpdateDataSourceData,
@@ -137,5 +138,25 @@ export class DataSourcePrismaRepository implements DataSourceRepository {
 
   async activate(id: string): Promise<DataSourceRecord | null> {
     return this.updateOrNull(id, { status: { connect: { id: STATUS_ID.ACTIVE } } });
+  }
+
+  async updateLastCheck(id: string, check: DataSourceCheck): Promise<void> {
+    const current = await this.prisma.dataSource.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    if (!current) return;
+
+    // Prisma respeta un updatedAt explícito: se conserva el actual para no
+    // invalidar el pool de conexiones de la fuente
+    await this.prisma.dataSource.update({
+      where: { id },
+      data: {
+        lastCheckAt: new Date(check.lastCheckAt),
+        lastCheckOk: check.lastCheckOk,
+        lastCheckError: check.lastCheckError,
+        updatedAt: current.updatedAt,
+      },
+    });
   }
 }

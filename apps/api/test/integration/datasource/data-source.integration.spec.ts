@@ -20,6 +20,8 @@ import { DataSourceController } from '@datasource/data-source.controller';
 import { DataSourceService } from '@datasource/data-source.service';
 import { DataSourceMemoryRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
+import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
+import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
 
 const PASSWORD = 'Sup3r-Secret!';
 const BASE = '/api/data-sources';
@@ -66,6 +68,7 @@ const { password: _password, ...updateBody } = createBody;
 describe('DataSource Integration Tests', () => {
   let app: INestApplication<App>;
   let repository: DataSourceMemoryRepository;
+  let fake: FakeMssqlDriver;
 
   const asAdmin = () => ({ 'x-test-role': UserRole.ADMINISTRADOR });
   const asUser = () => ({ 'x-test-role': UserRole.USUARIO });
@@ -89,12 +92,16 @@ describe('DataSource Integration Tests', () => {
       get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
     } as ConfigService);
     repository = new DataSourceMemoryRepository();
+    fake = new FakeMssqlDriver();
+    const service = new DataSourceService(
+      repository,
+      cipher,
+      new MssqlConnectionFactory(fake.driver),
+    );
 
     const moduleRef = await Test.createTestingModule({
       controllers: [DataSourceController],
-      providers: [
-        { provide: DataSourceService, useValue: new DataSourceService(repository, cipher) },
-      ],
+      providers: [{ provide: DataSourceService, useValue: service }],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue(new FakeJwtAuthGuard())
@@ -117,6 +124,7 @@ describe('DataSource Integration Tests', () => {
 
   beforeEach(() => {
     repository.clear();
+    fake.succeed();
   });
 
   describe('as ADMINISTRADOR', () => {
@@ -226,6 +234,88 @@ describe('DataSource Integration Tests', () => {
     });
   });
 
+  describe('connection test', () => {
+    const { host, port, database, username, password, encrypt, trustServerCertificate } =
+      createBody;
+    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
+
+    it('POST /test-connection should return 200 with the compatibility level', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/test-connection`)
+        .set(asAdmin())
+        .send(connection);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(PROBE_RESULT);
+    });
+
+    it('POST /test-connection with bad credentials should return 503 without the password', async () => {
+      fake.failConnect(driverErrors.login());
+
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/test-connection`)
+        .set(asAdmin())
+        .send(connection);
+
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual(
+        expect.objectContaining({
+          code: 'DATA_SOURCE_UNAVAILABLE',
+          reason: 'LOGIN_FAILED',
+          dataSourceName: null,
+        }),
+      );
+      expectNoPassword(res.body);
+    });
+
+    it('POST /test-connection without password and without dataSourceId should return 400', async () => {
+      const { password: _p, ...withoutPassword } = connection;
+
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/test-connection`)
+        .set(asAdmin())
+        .send(withoutPassword);
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ field: 'password' })]),
+      );
+    });
+
+    it('POST /:id/test should return 200 and update the last check', async () => {
+      const { id } = await createSource();
+
+      const res = await request(app.getHttpServer()).post(`${BASE}/${id}/test`).set(asAdmin());
+      const get = await request(app.getHttpServer()).get(`${BASE}/${id}`).set(asAdmin());
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(PROBE_RESULT);
+      expect(get.body.lastCheckOk).toBe(true);
+    });
+
+    it('POST /:id/test with a timeout should return 503 and store the failed check', async () => {
+      const { id } = await createSource();
+      fake.failConnect(driverErrors.connectTimeout());
+
+      const res = await request(app.getHttpServer()).post(`${BASE}/${id}/test`).set(asAdmin());
+      const get = await request(app.getHttpServer()).get(`${BASE}/${id}`).set(asAdmin());
+
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual(
+        expect.objectContaining({ reason: 'TIMEOUT', dataSourceName: createBody.name }),
+      );
+      expect(get.body.lastCheckOk).toBe(false);
+      expectNoPassword(res.body);
+    });
+
+    it('POST /:id/test with an unknown id should return 404', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/00000000-0000-4000-8000-000000000000/test`)
+        .set(asAdmin());
+      expect(res.status).toBe(404);
+    });
+  });
+
   describe('as USUARIO', () => {
     const ID = '00000000-0000-4000-8000-000000000000';
 
@@ -236,6 +326,8 @@ describe('DataSource Integration Tests', () => {
       ['PATCH', `${BASE}/${ID}`],
       ['DELETE', `${BASE}/${ID}`],
       ['POST', `${BASE}/${ID}/activate`],
+      ['POST', `${BASE}/test-connection`],
+      ['POST', `${BASE}/${ID}/test`],
     ])('%s %s should return 403', async (method, url) => {
       const server = request(app.getHttpServer());
       const req =
