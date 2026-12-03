@@ -25,6 +25,7 @@
       "@status/*": ["src/status/*"],
       "@stats/*": ["src/stats/*"],
       "@config/*": ["src/config/*"],
+      "@datasource/*": ["src/datasource/*"],
       "@test/*": ["test/*"]
     },
     "incremental": true,

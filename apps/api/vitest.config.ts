@@ -27,6 +27,7 @@ export default defineConfig({
       '@status': path.resolve(__dirname, './src/status'),
       '@stats': path.resolve(__dirname, './src/stats'),
       '@config': path.resolve(__dirname, './src/config'),
+      '@datasource': path.resolve(__dirname, './src/datasource'),
       '@test': path.resolve(__dirname, './test'),
     },
   },

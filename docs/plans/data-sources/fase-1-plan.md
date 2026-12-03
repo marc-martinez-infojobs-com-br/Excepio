@@ -11,8 +11,8 @@ El administrador puede dar de alta, probar, configurar (conexión, tabla, mapeo 
 > Al completar una tarea se marca `[x]` y se añade el hash corto del commit y la fecha, en el mismo commit de la tarea. Las tareas en curso se marcan con 🚧.
 
 - [x] Task 1: Contenedor SQL Server de desarrollo y pruebas — d05f6d2 (2026-12-03)
-- [x] Task 2: DTOs compartidos (2026-12-03)
-- [ ] Task 3: Cifrado de credenciales
+- [x] Task 2: DTOs compartidos — 449ed4a (2026-12-03)
+- [x] Task 3: Cifrado de credenciales (2026-12-03)
 - [ ] Task 4: Modelo y CRUD sin conexión
 - [ ] Task 5: Conexión y prueba de conexión
 - [ ] Task 6: Introspección

@@ -65,6 +65,10 @@ services:
       DATABASE_URL: postgresql://postgres:excepio_secret_2024@postgres:5432/excepio?schema=public
       CORS_ORIGIN: http://localhost:3001
       JWT_SECRET: excepio_jwt_secret_tfm_2024
+      # Clave de cifrado de las credenciales de fuentes externas (32 bytes en base64).
+      # El valor por defecto es solo para la demo: en un despliegue real define
+      # DATASOURCE_ENCRYPTION_KEY con `openssl rand -base64 32`.
+      DATASOURCE_ENCRYPTION_KEY: ${DATASOURCE_ENCRYPTION_KEY:-ZXhjZXBpby1kZW1vLWtleS1ub3Qtc2VjcmV0LTIwMjY=}
     ports:
       - "3000:3000"
     depends_on:
