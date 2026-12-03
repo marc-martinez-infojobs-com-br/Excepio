@@ -32,6 +32,8 @@ import {
   DistinctValuesRequestSchema,
   IntrospectColumnsRequestSchema,
   IntrospectTablesRequestSchema,
+  PreviewRequestSchema,
+  PreviewResponseSchema,
   TableInfoSchema,
   UpdateDataSourceSchema,
   UserRole,
@@ -47,6 +49,8 @@ import type {
   DistinctValuesRequestDto,
   IntrospectColumnsRequestDto,
   IntrospectTablesRequestDto,
+  PreviewRequestDto,
+  PreviewResponseDto,
   TableInfo,
   UpdateDataSourceDto,
 } from '@excepio/shared';
@@ -65,6 +69,7 @@ const PERMISSION_RESPONSE = toOpenApiSchema(DataSourcePermissionDeniedErrorSchem
 const TABLES_RESPONSE = toOpenApiSchema(z.array(TableInfoSchema), 'output');
 const COLUMNS_RESPONSE = toOpenApiSchema(z.array(ColumnInfoSchema), 'output');
 const DISTINCT_VALUES_RESPONSE = toOpenApiSchema(z.array(DistinctValueSchema), 'output');
+const PREVIEW_RESPONSE = toOpenApiSchema(PreviewResponseSchema, 'output');
 
 const ID_PARAM = { name: 'id', type: 'string', format: 'uuid', description: 'ID de la fuente' };
 
@@ -154,6 +159,24 @@ export class DataSourceController {
     @Body(new ZodValidationPipe(DistinctValuesRequestSchema)) dto: DistinctValuesRequestDto,
   ): Promise<DistinctValue[]> {
     return this.dataSourceService.introspectDistinctValues(dto);
+  }
+
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Vista previa: las 5 filas más recientes ya mapeadas',
+    description:
+      'Acepta una configuración sin guardar. Con dataSourceId y sin contraseña se usa la contraseña guardada.',
+  })
+  @ApiBody({ schema: toOpenApiSchema(PreviewRequestSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Filas mapeadas a ExceptionDto', schema: PREVIEW_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos, o la tabla o alguna columna no existen' })
+  @ApiResponse({ status: 403, description: 'Sin rol ADMINISTRADOR, o el login de la fuente no tiene permisos', schema: PERMISSION_RESPONSE })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async preview(
+    @Body(new ZodValidationPipe(PreviewRequestSchema)) dto: PreviewRequestDto,
+  ): Promise<PreviewResponseDto> {
+    return this.dataSourceService.preview(dto);
   }
 
   @Get(':id')

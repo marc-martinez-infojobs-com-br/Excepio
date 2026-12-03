@@ -62,7 +62,12 @@ describe('MssqlConnectionFactory', () => {
           password: PASSWORD,
           connectionTimeout: 10_000,
           requestTimeout: 10_000,
-          options: expect.objectContaining({ encrypt: true, trustServerCertificate: false }),
+          // useUTC: las fechas sin zona llegan con la hora local de la fuente en los campos UTC
+          options: expect.objectContaining({
+            encrypt: true,
+            trustServerCertificate: false,
+            useUTC: true,
+          }),
         }),
       );
     });

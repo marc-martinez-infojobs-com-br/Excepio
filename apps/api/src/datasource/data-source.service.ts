@@ -10,10 +10,15 @@ import type {
   DistinctValuesRequestDto,
   IntrospectColumnsRequestDto,
   IntrospectTablesRequestDto,
+  PreviewRequestDto,
+  PreviewResponseDto,
   TableInfo,
   UpdateDataSourceDto,
 } from '@excepio/shared';
 import { DATA_SOURCE_REPOSITORY } from '@datasource/repository';
+import { resolveFieldMapping } from '@datasource/sqlserver/field-mapping-resolver';
+import { SqlServerQueryBuilder } from '@datasource/sqlserver/sqlserver-query-builder';
+import { SqlServerRowMapper } from '@datasource/sqlserver/sqlserver-row-mapper';
 import type { DataSourceRecord, DataSourceRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
 import {
@@ -167,6 +172,27 @@ export class DataSourceService {
     return this.withUnsavedConnection(dto, (pool) =>
       this.introspection.listDistinctValues(pool, dto.tableSchema, dto.tableName, dto.column),
     );
+  }
+
+  /**
+   * Vista previa: las 5 filas más recientes ya mapeadas a ExceptionDto.
+   * Las columnas se validan contra la introspección antes de consultar la tabla.
+   * @throws BadRequestException (tableName | fieldMapping.*.column) si no existen
+   */
+  async preview(dto: PreviewRequestDto): Promise<PreviewResponseDto> {
+    return this.withUnsavedConnection(dto, async (pool) => {
+      const columns = await this.introspection.listColumns(pool, dto.tableSchema, dto.tableName);
+      const fieldMapping = resolveFieldMapping(dto.fieldMapping, columns);
+
+      const query = SqlServerQueryBuilder.preview(dto, fieldMapping);
+      const result = await pool.request().query(query.text);
+
+      const config = { ...dto, fieldMapping };
+      const rows = (result.recordset as Record<string, unknown>[]).map((row) =>
+        SqlServerRowMapper.map(row, config),
+      );
+      return { rows };
+    });
   }
 
   /**

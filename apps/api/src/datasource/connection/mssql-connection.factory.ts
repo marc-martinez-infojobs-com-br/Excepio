@@ -35,6 +35,9 @@ function toDriverConfig(connection: ConnectionConfig): sql.config {
       encrypt: connection.encrypt,
       trustServerCertificate: connection.trustServerCertificate,
       appName: 'Excepio',
+      // Las fechas sin zona (datetime, smalldatetime...) llegan con la hora guardada
+      // en los campos UTC del Date; localTimeToUtc aplica después la zona de la fuente
+      useUTC: true,
     },
     pool: { min: 0, max: 5, idleTimeoutMillis: 30_000 },
   };

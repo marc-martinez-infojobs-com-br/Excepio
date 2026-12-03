@@ -15,8 +15,8 @@ El administrador puede dar de alta, probar, configurar (conexión, tabla, mapeo 
 - [x] Task 3: Cifrado de credenciales — 76c0b0c (2026-12-03)
 - [x] Task 4: Modelo y CRUD sin conexión — 159223b (2026-12-03)
 - [x] Task 5: Conexión y prueba de conexión — a2005c1 (2026-12-03)
-- [x] Task 6: Introspección (2026-12-03)
-- [ ] Task 7: Row mapper, zona horaria y vista previa
+- [x] Task 6: Introspección — 5db6cff (2026-12-03)
+- [x] Task 7: Row mapper, zona horaria y vista previa (2026-12-03)
 - [ ] Task 8: Validación al guardar
 - [ ] Task 9: Página de administración (listado y acciones)
 - [ ] Task 10: Asistente – conexión y tabla

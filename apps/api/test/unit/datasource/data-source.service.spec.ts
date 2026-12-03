@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { randomBytes } from 'crypto';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { STATUS_ID } from '@excepio/shared';
 import type { CreateDataSourceDto, UpdateDataSourceDto } from '@excepio/shared';
@@ -440,6 +440,97 @@ describe('DataSourceService', () => {
       await expect(service.introspectTables(connection)).rejects.toThrow(
         DataSourceUnavailableError,
       );
+    });
+  });
+
+  describe('preview', () => {
+    const { password: _p, name: _n, type: _t, ...previewBody } = createDto;
+    const preview = { ...previewBody, password: PASSWORD };
+
+    const COLUMNS = [
+      { name: 'Pk_id', sqlType: 'int', maxLength: 4, nullable: false },
+      { name: 'MessageException', sqlType: 'varchar', maxLength: 500, nullable: false },
+      { name: 'PublicationDate', sqlType: 'smalldatetime', maxLength: 4, nullable: false },
+      { name: 'Fk_TypeId', sqlType: 'tinyint', maxLength: 1, nullable: false },
+      { name: 'ClassName', sqlType: 'varchar', maxLength: 255, nullable: false },
+    ];
+
+    const ROWS = [
+      {
+        Pk_id: 100,
+        MessageException: 'Timeout expired',
+        PublicationDate: new Date('2026-07-01T10:00:00.000Z'),
+        Fk_TypeId: 5,
+        ClassName: 'PedidoController',
+      },
+      {
+        Pk_id: 99,
+        MessageException: 'Input string was not in a correct format.',
+        PublicationDate: new Date('2026-07-01T09:00:00.000Z'),
+        Fk_TypeId: 9,
+        ClassName: '0',
+      },
+    ];
+
+    beforeEach(() => {
+      fake.onQuery((text, inputs) => {
+        if (text.includes('sys.columns')) {
+          return inputs.tableName === 'Exception_Manager' ? COLUMNS : [];
+        }
+        if (text.startsWith('SELECT TOP 5')) return ROWS;
+        return new Error(`Unexpected query: ${text}`);
+      });
+    });
+
+    it('Given_ValidMapping_When_Preview_Then_ReturnsMappedRows', async () => {
+      const result = await service.preview(preview);
+
+      expect(result.rows).toEqual([
+        expect.objectContaining({
+          id: '100',
+          levelId: 4,
+          platformId: 0,
+          // Europe/Madrid en verano: UTC+2
+          createdAt: '2026-07-01T08:00:00.000Z',
+          metadata: { ClassName: 'PedidoController' },
+        }),
+        expect.objectContaining({ id: '99', levelId: 2, metadata: null }),
+      ]);
+      expect(fake.lastPool.closed).toBe(true);
+    });
+
+    it('Given_DataSourceIdWithoutPassword_When_Preview_Then_UsesStoredPassword', async () => {
+      const created = await service.create(createDto);
+      const { password: _omit, ...withoutPassword } = preview;
+
+      await service.preview({ ...withoutPassword, dataSourceId: created.id });
+
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+    });
+
+    it('Given_UnknownColumn_When_Preview_Then_Throws400WithoutQueryingTheTable', async () => {
+      const error = await service
+        .preview({
+          ...preview,
+          fieldMapping: {
+            ...preview.fieldMapping,
+            message: { column: 'NoExiste', sqlType: 'varchar', maxLength: 10 },
+          },
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      const body = (error as BadRequestException).getResponse() as { errors: { field: string }[] };
+      expect(body.errors.map((e) => e.field)).toEqual(['fieldMapping.message.column']);
+      expect(fake.lastPool.queries.some((q) => q.text.startsWith('SELECT TOP 5'))).toBe(false);
+    });
+
+    it('Given_UnknownTable_When_Preview_Then_Throws400OnTableName', async () => {
+      const error = await service
+        .preview({ ...preview, tableName: 'NoExiste' })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
     });
   });
 

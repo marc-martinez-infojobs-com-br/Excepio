@@ -418,6 +418,74 @@ describe('DataSource Integration Tests', () => {
       expect(res.body.reason).toBe('LOGIN_FAILED');
     });
 
+    it('POST /preview should return the mapped rows', async () => {
+      fake.onQuery((text, inputs) => {
+        if (text.includes('sys.columns')) {
+          return inputs.tableName === 'Logs'
+            ? [
+                { name: 'Id', sqlType: 'int', maxLength: 4, nullable: false },
+                { name: 'Message', sqlType: 'nvarchar', maxLength: -1, nullable: true },
+                { name: 'TimeStamp', sqlType: 'datetime', maxLength: 8, nullable: true },
+                { name: 'Level', sqlType: 'nvarchar', maxLength: -1, nullable: true },
+                { name: 'ApplicationContext', sqlType: 'varchar', maxLength: 250, nullable: true },
+              ]
+            : [];
+        }
+        return [
+          {
+            Id: 7,
+            Message: 'Petición completada',
+            TimeStamp: new Date('2026-12-03T09:00:00.000Z'),
+            Level: 'Error',
+            ApplicationContext: 'Bra.Api',
+          },
+        ];
+      });
+      const { name: _n, type: _t, ...previewBody } = createBody;
+
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/preview`)
+        .set(asAdmin())
+        .send(previewBody);
+
+      expect(res.status).toBe(200);
+      expect(res.body.rows).toEqual([
+        {
+          id: '7',
+          message: 'Petición completada',
+          createdAt: '2026-12-03T09:00:00.000Z',
+          levelId: 4,
+          platformId: 5,
+          stackTrace: null,
+          userId: null,
+          url: null,
+          userAgent: null,
+          appVersion: null,
+          metadata: null,
+        },
+      ]);
+    });
+
+    it('POST /preview with an unknown column should return 400 with the field path', async () => {
+      const { name: _n, type: _t, ...previewBody } = createBody;
+
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/preview`)
+        .set(asAdmin())
+        .send({
+          ...previewBody,
+          fieldMapping: {
+            ...previewBody.fieldMapping,
+            message: { column: 'NoExiste', sqlType: 'nvarchar', maxLength: -1 },
+          },
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ field: 'fieldMapping.message.column' })]),
+      );
+    });
+
     it('POST /introspect/columns without tableName should return 400', async () => {
       const res = await request(app.getHttpServer())
         .post(`${BASE}/introspect/columns`)
@@ -446,6 +514,7 @@ describe('DataSource Integration Tests', () => {
       ['POST', `${BASE}/introspect/tables`],
       ['POST', `${BASE}/introspect/columns`],
       ['POST', `${BASE}/introspect/distinct-values`],
+      ['POST', `${BASE}/preview`],
     ])('%s %s should return 403', async (method, url) => {
       const server = request(app.getHttpServer());
       const req =
