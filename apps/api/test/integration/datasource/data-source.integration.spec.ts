@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { randomBytes } from 'crypto';
 import {
   CanActivate,
   ExecutionContext,
@@ -8,7 +7,6 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -19,10 +17,11 @@ import { RolesGuard } from '@auth/guards/roles.guard';
 import { DataSourceController } from '@datasource/data-source.controller';
 import { DataSourceService } from '@datasource/data-source.service';
 import { DataSourceMemoryRepository } from '@datasource/repository';
-import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
-import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
 import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
-import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
+import {
+  catalogHandler,
+  createDataSourceTestContext,
+} from '@test/helpers/data-source-test-context';
 
 const PASSWORD = 'Sup3r-Secret!';
 const BASE = '/api/data-sources';
@@ -88,18 +87,10 @@ describe('DataSource Integration Tests', () => {
   };
 
   beforeAll(async () => {
-    const key = randomBytes(32).toString('base64');
-    const cipher = new CredentialCipherService({
-      get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
-    } as ConfigService);
-    repository = new DataSourceMemoryRepository();
-    fake = new FakeMssqlDriver();
-    const service = new DataSourceService(
-      repository,
-      cipher,
-      new MssqlConnectionFactory(fake.driver),
-      new SqlServerIntrospectionService(),
-    );
+    const context = createDataSourceTestContext();
+    repository = context.repository;
+    fake = context.fake;
+    const service = context.service;
 
     const moduleRef = await Test.createTestingModule({
       controllers: [DataSourceController],
@@ -126,7 +117,8 @@ describe('DataSource Integration Tests', () => {
 
   beforeEach(() => {
     repository.clear();
-    fake.succeed();
+    // Catálogo simulado de dbo.Logs y dbo.Exception_Manager para validar al guardar
+    fake.succeed().onQuery(catalogHandler());
   });
 
   describe('as ADMINISTRADOR', () => {
@@ -221,6 +213,72 @@ describe('DataSource Integration Tests', () => {
         expect.arrayContaining([expect.objectContaining({ field: 'timezone' })]),
       );
       expectNoPassword(res.body);
+    });
+
+    it('POST with an invented column should return 400 with the field path and store nothing', async () => {
+      const res = await request(app.getHttpServer())
+        .post(BASE)
+        .set(asAdmin())
+        .send({
+          ...createBody,
+          fieldMapping: {
+            ...createBody.fieldMapping,
+            message: { column: 'ColumnaInventada', sqlType: 'nvarchar', maxLength: -1 },
+          },
+        });
+      const list = await request(app.getHttpServer()).get(BASE).set(asAdmin());
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([
+        { field: 'fieldMapping.message.column', message: expect.any(String) },
+      ]);
+      expect(list.body).toEqual([]);
+      expectNoPassword(res.body);
+    });
+
+    it('POST with an unknown platform should return 400 on platformId', async () => {
+      const res = await request(app.getHttpServer())
+        .post(BASE)
+        .set(asAdmin())
+        .send({ ...createBody, platformValueMap: [{ value: 'Bra.Api', platformId: 99 }] });
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'platformValueMap.0.platformId' }),
+      ]);
+    });
+
+    it('POST when the server is unreachable should return 400 on host', async () => {
+      fake.failConnect(driverErrors.refused());
+
+      const res = await request(app.getHttpServer()).post(BASE).set(asAdmin()).send(createBody);
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([expect.objectContaining({ field: 'host' })]);
+    });
+
+    it('PATCH with an invalid value should return 400 and keep the source', async () => {
+      const { id } = await createSource();
+
+      const res = await request(app.getHttpServer())
+        .patch(`${BASE}/${id}`)
+        .set(asAdmin())
+        .send({
+          ...updateBody,
+          name: 'No debe guardarse',
+          fieldMapping: {
+            ...createBody.fieldMapping,
+            platform: { column: 'Id', sqlType: 'int', maxLength: null },
+          },
+        });
+      const get = await request(app.getHttpServer()).get(`${BASE}/${id}`).set(asAdmin());
+
+      expect(res.status).toBe(400);
+      // 'Bra.Api' no es un valor válido para la columna int Id
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'platformValueMap.0.value' }),
+      ]);
+      expect(get.body.name).toBe(createBody.name);
     });
 
     it('GET /:id with a non UUID id should return 400', async () => {

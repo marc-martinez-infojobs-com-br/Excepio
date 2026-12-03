@@ -6,6 +6,7 @@ import type {
   ConnectionTestResponseDto,
   CreateDataSourceDto,
   DataSourceDto,
+  DataSourceUnavailableReason,
   DistinctValue,
   DistinctValuesRequestDto,
   IntrospectColumnsRequestDto,
@@ -30,11 +31,30 @@ import { DataSourceUnavailableError } from '@datasource/connection/data-source-u
 import { probeConnection } from '@datasource/connection/connection-probe';
 import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 import { DataSourcePermissionError } from '@datasource/sqlserver/data-source-permission.error';
+import {
+  DataSourceValidator,
+  type ValidatedMapping,
+} from '@datasource/validation/data-source.validator';
+import { fieldErrorsException } from '@app/common/errors/field-errors';
 
 /** Configuración sin guardar: con dataSourceId la contraseña puede faltar. */
 type UnsavedConnection = Omit<ConnectionConfig, 'password'> & {
   password?: string;
   dataSourceId?: string;
+};
+
+type CreateDataSourceDtoMapping = Pick<
+  CreateDataSourceDto,
+  'tableSchema' | 'tableName' | 'fieldMapping' | 'levelValueMap' | 'platformValueMap'
+>;
+
+// Campo del formulario al que se asigna un error de conexión al guardar
+const CONNECTION_ERROR_FIELD: Record<DataSourceUnavailableReason, string> = {
+  LOGIN_FAILED: 'password',
+  TIMEOUT: 'host',
+  UNREACHABLE: 'host',
+  CERTIFICATE: 'trustServerCertificate',
+  UNKNOWN: 'host',
 };
 
 /**
@@ -60,6 +80,8 @@ export class DataSourceService {
     private readonly connections: MssqlConnectionFactory,
     @Inject(SqlServerIntrospectionService)
     private readonly introspection: SqlServerIntrospectionService,
+    @Inject(DataSourceValidator)
+    private readonly validator: DataSourceValidator,
   ) {}
 
   /**
@@ -79,28 +101,36 @@ export class DataSourceService {
   }
 
   /**
-   * Crea una fuente con la contraseña cifrada.
+   * Crea una fuente con la contraseña cifrada, tras validarla contra la fuente (§5.6).
+   * @throws BadRequestException con los errores por campo si no es válida
    */
   async create(dto: CreateDataSourceDto): Promise<DataSourceDto> {
+    const validated = await this.validateForSave(dto);
+
     const { password, ...data } = dto;
     const record = await this.dataSourceRepository.create({
       ...data,
+      ...validated,
       passwordEncrypted: this.cipher.encrypt(password),
     });
     return toDto(record);
   }
 
   /**
-   * Actualiza una fuente. Sin contraseña se conserva la guardada.
+   * Actualiza una fuente tras validarla contra la fuente (§5.6).
+   * Sin contraseña se conserva (y se valida con) la guardada.
    * Cierra el pool de conexiones de la fuente.
    * @throws NotFoundException si no existe o está eliminada
+   * @throws BadRequestException con los errores por campo si no es válida
    */
   async update(id: string, dto: UpdateDataSourceDto): Promise<DataSourceDto> {
     await this.findRecord(id);
+    const validated = await this.validateForSave({ ...dto, dataSourceId: id });
 
     const { password, ...data } = dto;
     const record = await this.dataSourceRepository.update(id, {
       ...data,
+      ...validated,
       ...(password !== undefined && { passwordEncrypted: this.cipher.encrypt(password) }),
     });
     if (!record) {
@@ -193,6 +223,32 @@ export class DataSourceService {
       );
       return { rows };
     });
+  }
+
+  /**
+   * Valida la configuración contra la fuente con una conexión temporal.
+   * Si no se puede conectar, el error se devuelve como 400 en el campo afectado
+   * (password, host o trustServerCertificate) para que la web lo muestre en su paso.
+   */
+  private async validateForSave(
+    dto: UnsavedConnection & CreateDataSourceDtoMapping,
+  ): Promise<ValidatedMapping> {
+    try {
+      return await this.withUnsavedConnection(dto, async (pool) => {
+        const columns = await this.introspection.listColumns(pool, dto.tableSchema, dto.tableName);
+        return this.validator.validate(dto, columns);
+      });
+    } catch (error) {
+      if (error instanceof DataSourceUnavailableError) {
+        throw fieldErrorsException([
+          { field: CONNECTION_ERROR_FIELD[error.reason], message: error.message },
+        ]);
+      }
+      if (error instanceof DataSourcePermissionError) {
+        throw fieldErrorsException([{ field: 'tableName', message: error.message }]);
+      }
+      throw error;
+    }
   }
 
   /**

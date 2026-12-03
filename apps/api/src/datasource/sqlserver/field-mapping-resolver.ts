@@ -2,14 +2,16 @@ import type { ColumnInfo, ColumnRef, FieldMapping } from '@excepio/shared';
 import { fieldErrorsException, type FieldError } from '@app/common/errors/field-errors';
 
 /**
- * Valida el mapeo contra las columnas reales de la tabla (introspección).
+ * Comprueba el mapeo contra las columnas reales de la tabla (introspección).
  * Devuelve el mapeo con el nombre, tipo y longitud del catálogo, que es lo que se
  * usa para generar SQL: los identificadores nunca salen directamente de la petición.
- *
- * @throws BadRequestException con un error por columna inexistente
- *   (fieldMapping.<campo>.column o fieldMapping.metadata.<i>.column)
+ * Los errores llevan la ruta del campo (fieldMapping.<campo>.column o
+ * fieldMapping.metadata.<i>.column). Las columnas inexistentes se devuelven tal cual.
  */
-export function resolveFieldMapping(mapping: FieldMapping, columns: ColumnInfo[]): FieldMapping {
+export function checkFieldMapping(
+  mapping: FieldMapping,
+  columns: ColumnInfo[],
+): { mapping: FieldMapping; errors: FieldError[] } {
   // SQL Server no distingue mayúsculas en los nombres de columna
   const byName = new Map(columns.map((column) => [column.name.toLowerCase(), column]));
   const errors: FieldError[] = [];
@@ -40,8 +42,17 @@ export function resolveFieldMapping(mapping: FieldMapping, columns: ColumnInfo[]
     metadata: mapping.metadata?.map((ref, index) => resolve(ref, `metadata.${index}`)),
   };
 
-  if (errors.length > 0) {
-    throw fieldErrorsException(errors);
+  return { mapping: resolved, errors };
+}
+
+/**
+ * Como checkFieldMapping, pero lanza 400 si alguna columna no existe.
+ * @throws BadRequestException con un error por columna inexistente
+ */
+export function resolveFieldMapping(mapping: FieldMapping, columns: ColumnInfo[]): FieldMapping {
+  const result = checkFieldMapping(mapping, columns);
+  if (result.errors.length > 0) {
+    throw fieldErrorsException(result.errors);
   }
-  return resolved;
+  return result.mapping;
 }

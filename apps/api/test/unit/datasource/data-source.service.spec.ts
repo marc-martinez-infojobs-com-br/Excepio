@@ -1,17 +1,17 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { randomBytes } from 'crypto';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { STATUS_ID } from '@excepio/shared';
 import type { CreateDataSourceDto, UpdateDataSourceDto } from '@excepio/shared';
 import { DataSourceService } from '@datasource/data-source.service';
 import { DataSourceMemoryRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
-import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
 import { DataSourceUnavailableError } from '@datasource/connection/data-source-unavailable.error';
-import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
-import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 import { DataSourcePermissionError } from '@datasource/sqlserver/data-source-permission.error';
+import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
+import {
+  catalogHandler,
+  createDataSourceTestContext,
+} from '@test/helpers/data-source-test-context';
 
 const PASSWORD = 'Sup3r-Secret!';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -34,6 +34,7 @@ const createDto: CreateDataSourceDto = {
     message: { column: 'MessageException', sqlType: 'varchar', maxLength: 500 },
     createdAt: { column: 'PublicationDate', sqlType: 'smalldatetime', maxLength: null },
     level: { column: 'Fk_TypeId', sqlType: 'tinyint', maxLength: null },
+    platform: { column: 'Fk_PortalId', sqlType: 'int', maxLength: null },
     metadata: [{ column: 'ClassName', sqlType: 'varchar', maxLength: 255 }],
   },
   emptyValues: ['', '0'],
@@ -42,6 +43,16 @@ const createDto: CreateDataSourceDto = {
 };
 
 const { password: _password, ...updateWithoutPassword } = createDto;
+
+const { host, port, database, username, password, encrypt, trustServerCertificate } = createDto;
+const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
+
+async function fieldsOf(promise: Promise<unknown>): Promise<string[]> {
+  const error = await promise.catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(BadRequestException);
+  const body = (error as BadRequestException).getResponse() as { errors: { field: string }[] };
+  return body.errors.map((e) => e.field);
+}
 
 describe('DataSourceService', () => {
   let service: DataSourceService;
@@ -59,18 +70,7 @@ describe('DataSourceService', () => {
   };
 
   beforeEach(() => {
-    const key = randomBytes(32).toString('base64');
-    cipher = new CredentialCipherService({
-      get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
-    } as ConfigService);
-    repository = new DataSourceMemoryRepository();
-    fake = new FakeMssqlDriver();
-    service = new DataSourceService(
-      repository,
-      cipher,
-      new MssqlConnectionFactory(fake.driver),
-      new SqlServerIntrospectionService(),
-    );
+    ({ service, repository, cipher, fake } = createDataSourceTestContext());
   });
 
   describe('create', () => {
@@ -103,12 +103,136 @@ describe('DataSourceService', () => {
       );
       expectNoPassword(result);
     });
+
+    it('Given_ValidDto_When_Create_Then_ValidatesWithATemporaryConnection', async () => {
+      await service.create(createDto);
+
+      expect(fake.pools).toHaveLength(1);
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+      expect(fake.lastPool.closed).toBe(true);
+    });
+  });
+
+  describe('validation on save', () => {
+    it('Given_TypesFromTheClient_When_Create_Then_StoresTheCatalogTypes', async () => {
+      const result = await service.create({
+        ...createDto,
+        fieldMapping: {
+          ...createDto.fieldMapping,
+          level: { column: 'fk_typeid', sqlType: 'nvarchar', maxLength: -1 },
+        },
+      });
+
+      expect(result.fieldMapping.level).toEqual({
+        column: 'Fk_TypeId',
+        sqlType: 'tinyint',
+        maxLength: null,
+      });
+    });
+
+    it('Given_UnknownColumn_When_Create_Then_Throws400AndStoresNothing', async () => {
+      const fields = await fieldsOf(
+        service.create({
+          ...createDto,
+          fieldMapping: {
+            ...createDto.fieldMapping,
+            message: { column: 'Inventada', sqlType: 'varchar', maxLength: 10 },
+          },
+        }),
+      );
+
+      expect(fields).toEqual(['fieldMapping.message.column']);
+      expect(await repository.findAll()).toEqual([]);
+    });
+
+    it('Given_UnknownTable_When_Create_Then_Throws400OnTableName', async () => {
+      expect(await fieldsOf(service.create({ ...createDto, tableName: 'NoExiste' }))).toEqual([
+        'tableName',
+      ]);
+    });
+
+    it('Given_InvalidValue_When_Create_Then_Throws400OnTheValue', async () => {
+      const fields = await fieldsOf(
+        service.create({ ...createDto, levelValueMap: [{ value: '300', levelId: 4 }] }),
+      );
+      expect(fields).toEqual(['levelValueMap.0.value']);
+    });
+
+    it('Given_UnknownPlatform_When_Create_Then_Throws400OnPlatformId', async () => {
+      const fields = await fieldsOf(
+        service.create({ ...createDto, platformValueMap: [{ value: '29', platformId: 99 }] }),
+      );
+      expect(fields).toEqual(['platformValueMap.0.platformId']);
+    });
+
+    it.each([
+      ['login', driverErrors.login, 'password'],
+      ['refused', driverErrors.refused, 'host'],
+      ['timeout', driverErrors.connectTimeout, 'host'],
+      ['selfSigned', driverErrors.selfSigned, 'trustServerCertificate'],
+    ])(
+      'Given_ConnectionError_%s_When_Create_Then_Throws400On%s',
+      async (_name, makeError, field) => {
+        fake.failConnect(makeError());
+
+        const error = await service.create(createDto).catch((e: unknown) => e);
+
+        expect(await fieldsOf(Promise.reject(error))).toEqual([field]);
+        expect(JSON.stringify((error as BadRequestException).getResponse())).not.toContain(
+          PASSWORD,
+        );
+        expect(await repository.findAll()).toEqual([]);
+      },
+    );
+
+    it('Given_NoPassword_When_Update_Then_ValidatesWithTheStoredPassword', async () => {
+      const created = await service.create(createDto);
+
+      await service.update(created.id, updateWithoutPassword);
+
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+    });
+
+    it('Given_NewPassword_When_Update_Then_ValidatesWithTheNewPassword', async () => {
+      const created = await service.create(createDto);
+
+      await service.update(created.id, { ...updateWithoutPassword, password: 'New-Secret-2' });
+
+      expect(fake.lastPool.config.password).toBe('New-Secret-2');
+    });
+
+    it('Given_InvalidMapping_When_Update_Then_Throws400AndKeepsTheSource', async () => {
+      const created = await service.create(createDto);
+
+      const fields = await fieldsOf(
+        service.update(created.id, {
+          ...updateWithoutPassword,
+          name: 'No debe guardarse',
+          fieldMapping: {
+            ...createDto.fieldMapping,
+            createdAt: { column: 'Inventada', sqlType: 'datetime', maxLength: null },
+          },
+        }),
+      );
+
+      expect(fields).toEqual(['fieldMapping.createdAt.column']);
+      expect((await service.findById(created.id)).name).toBe(createDto.name);
+    });
+
+    it('Given_LeadingZeros_When_Create_Then_StoresCanonicalValues', async () => {
+      const result = await service.create({
+        ...createDto,
+        levelValueMap: [{ value: '05', levelId: 4 }],
+      });
+
+      expect(result.levelValueMap).toEqual([{ value: '5', levelId: 4 }]);
+    });
   });
 
   describe('findAll', () => {
     it('Given_ActiveAndDeletedSources_When_FindAll_Then_ReturnsAllWithoutPassword', async () => {
       const first = await service.create(createDto);
-      await service.create({ ...createDto, name: 'BRA – Logs', tableName: 'Logs' });
+      await service.create({ ...createDto, name: 'Copia' });
       await service.delete(first.id);
 
       const result = await service.findAll();
@@ -227,10 +351,6 @@ describe('DataSourceService', () => {
   });
 
   describe('testConnection (unsaved configuration)', () => {
-    const { host, port, database, username, password, encrypt, trustServerCertificate } =
-      createDto;
-    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
-
     it('Given_ReachableServer_When_TestConnection_Then_ReturnsCompatibilityLevel', async () => {
       const result = await service.testConnection(connection);
 
@@ -332,11 +452,12 @@ describe('DataSourceService', () => {
 
     it('Given_TwoTests_When_Test_Then_ReusesThePool', async () => {
       const created = await service.create(createDto);
+      const poolsAfterCreate = fake.pools.length;
 
       await service.test(created.id);
       await service.test(created.id);
 
-      expect(fake.pools).toHaveLength(1);
+      expect(fake.pools).toHaveLength(poolsAfterCreate + 1);
       expect((await service.findById(created.id)).updatedAt).toBe(created.updatedAt);
     });
 
@@ -353,35 +474,23 @@ describe('DataSourceService', () => {
   });
 
   describe('introspection', () => {
-    const { host, port, database, username, password, encrypt, trustServerCertificate } =
-      createDto;
-    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
     const table = { tableSchema: 'dbo', tableName: 'Exception_Manager' };
 
-    const COLUMNS = [
-      { name: 'Pk_id', sqlType: 'int', maxLength: 4, nullable: false },
-      { name: 'Fk_TypeId', sqlType: 'tinyint', maxLength: 1, nullable: false },
-    ];
-
     beforeEach(() => {
-      fake.onQuery((text, inputs) => {
-        if (text.includes('sys.columns')) {
-          return inputs.tableName === 'Exception_Manager' ? COLUMNS : [];
-        }
-        if (text.includes('sys.objects')) {
-          return [{ schema: 'dbo', name: 'Exception_Manager', type: 'TABLE' }];
-        }
-        return [
+      fake.onQuery(
+        catalogHandler(undefined, () => [
           { value: '5', count: 75 },
           { value: '3', count: 25 },
-        ];
-      });
+        ]),
+      );
     });
 
     it('Given_UnsavedConfig_When_IntrospectTables_Then_UsesTemporaryPool', async () => {
       const result = await service.introspectTables(connection);
 
-      expect(result).toEqual([{ schema: 'dbo', name: 'Exception_Manager', type: 'TABLE' }]);
+      expect(result).toEqual(
+        expect.arrayContaining([{ schema: 'dbo', name: 'Exception_Manager', type: 'TABLE' }]),
+      );
       expect(fake.lastPool.closed).toBe(true);
     });
 
@@ -395,7 +504,7 @@ describe('DataSourceService', () => {
         dataSourceId: created.id,
       });
 
-      expect(result.map((c) => c.name)).toEqual(['Pk_id', 'Fk_TypeId']);
+      expect(result.map((c) => c.name)).toContain('Fk_TypeId');
       expect(fake.lastPool.config.password).toBe(PASSWORD);
     });
 
@@ -447,20 +556,13 @@ describe('DataSourceService', () => {
     const { password: _p, name: _n, type: _t, ...previewBody } = createDto;
     const preview = { ...previewBody, password: PASSWORD };
 
-    const COLUMNS = [
-      { name: 'Pk_id', sqlType: 'int', maxLength: 4, nullable: false },
-      { name: 'MessageException', sqlType: 'varchar', maxLength: 500, nullable: false },
-      { name: 'PublicationDate', sqlType: 'smalldatetime', maxLength: 4, nullable: false },
-      { name: 'Fk_TypeId', sqlType: 'tinyint', maxLength: 1, nullable: false },
-      { name: 'ClassName', sqlType: 'varchar', maxLength: 255, nullable: false },
-    ];
-
     const ROWS = [
       {
         Pk_id: 100,
         MessageException: 'Timeout expired',
         PublicationDate: new Date('2026-07-01T10:00:00.000Z'),
         Fk_TypeId: 5,
+        Fk_PortalId: 29,
         ClassName: 'PedidoController',
       },
       {
@@ -468,18 +570,17 @@ describe('DataSourceService', () => {
         MessageException: 'Input string was not in a correct format.',
         PublicationDate: new Date('2026-07-01T09:00:00.000Z'),
         Fk_TypeId: 9,
+        Fk_PortalId: 3,
         ClassName: '0',
       },
     ];
 
     beforeEach(() => {
-      fake.onQuery((text, inputs) => {
-        if (text.includes('sys.columns')) {
-          return inputs.tableName === 'Exception_Manager' ? COLUMNS : [];
-        }
-        if (text.startsWith('SELECT TOP 5')) return ROWS;
-        return new Error(`Unexpected query: ${text}`);
-      });
+      fake.onQuery(
+        catalogHandler(undefined, (text) =>
+          text.startsWith('SELECT TOP 5') ? ROWS : new Error(`Unexpected query: ${text}`),
+        ),
+      );
     });
 
     it('Given_ValidMapping_When_Preview_Then_ReturnsMappedRows', async () => {
@@ -489,12 +590,12 @@ describe('DataSourceService', () => {
         expect.objectContaining({
           id: '100',
           levelId: 4,
-          platformId: 0,
+          platformId: 1,
           // Europe/Madrid en verano: UTC+2
           createdAt: '2026-07-01T08:00:00.000Z',
           metadata: { ClassName: 'PedidoController' },
         }),
-        expect.objectContaining({ id: '99', levelId: 2, metadata: null }),
+        expect.objectContaining({ id: '99', levelId: 2, platformId: 0, metadata: null }),
       ]);
       expect(fake.lastPool.closed).toBe(true);
     });
@@ -509,28 +610,24 @@ describe('DataSourceService', () => {
     });
 
     it('Given_UnknownColumn_When_Preview_Then_Throws400WithoutQueryingTheTable', async () => {
-      const error = await service
-        .preview({
+      const fields = await fieldsOf(
+        service.preview({
           ...preview,
           fieldMapping: {
             ...preview.fieldMapping,
             message: { column: 'NoExiste', sqlType: 'varchar', maxLength: 10 },
           },
-        })
-        .catch((e: unknown) => e);
+        }),
+      );
 
-      expect(error).toBeInstanceOf(BadRequestException);
-      const body = (error as BadRequestException).getResponse() as { errors: { field: string }[] };
-      expect(body.errors.map((e) => e.field)).toEqual(['fieldMapping.message.column']);
+      expect(fields).toEqual(['fieldMapping.message.column']);
       expect(fake.lastPool.queries.some((q) => q.text.startsWith('SELECT TOP 5'))).toBe(false);
     });
 
     it('Given_UnknownTable_When_Preview_Then_Throws400OnTableName', async () => {
-      const error = await service
-        .preview({ ...preview, tableName: 'NoExiste' })
-        .catch((e: unknown) => e);
-
-      expect(error).toBeInstanceOf(BadRequestException);
+      expect(await fieldsOf(service.preview({ ...preview, tableName: 'NoExiste' }))).toEqual([
+        'tableName',
+      ]);
     });
   });
 
@@ -538,19 +635,21 @@ describe('DataSourceService', () => {
     it('Given_OpenPool_When_Update_Then_ClosesThePool', async () => {
       const created = await service.create(createDto);
       await service.test(created.id);
+      const savedPool = fake.lastPool;
 
       await service.update(created.id, updateWithoutPassword);
 
-      expect(fake.lastPool.closed).toBe(true);
+      expect(savedPool.closed).toBe(true);
     });
 
     it('Given_OpenPool_When_Delete_Then_ClosesThePool', async () => {
       const created = await service.create(createDto);
       await service.test(created.id);
+      const savedPool = fake.lastPool;
 
       await service.delete(created.id);
 
-      expect(fake.lastPool.closed).toBe(true);
+      expect(savedPool.closed).toBe(true);
     });
   });
 });

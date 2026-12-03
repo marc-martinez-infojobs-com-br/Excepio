@@ -1,17 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { randomBytes } from 'crypto';
 import { BadRequestException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import type { ConnectionConfig } from '@excepio/shared';
 import {
   MssqlConnectionFactory,
   mssqlDriver,
 } from '@datasource/connection/mssql-connection.factory';
 import { DataSourceService } from '@datasource/data-source.service';
-import { DataSourceMemoryRepository } from '@datasource/repository';
-import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
-import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 import { mssqlTestConnection } from '@test/helpers/mssql-test-url';
+import { createDataSourceTestContext } from '@test/helpers/data-source-test-context';
 
 // Contra la base EXCEPIO de docker/sqlserver/init.sql. Se salta si no hay MSSQL_TEST_URL.
 const connection = mssqlTestConnection();
@@ -24,17 +20,7 @@ describe.skipIf(!connection)('SQL Server introspection (MSSQL_TEST_URL)', () => 
   let service: DataSourceService;
 
   beforeAll(() => {
-    const key = randomBytes(32).toString('base64');
-    const cipher = new CredentialCipherService({
-      get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
-    } as ConfigService);
-    factory = new MssqlConnectionFactory(mssqlDriver);
-    service = new DataSourceService(
-      new DataSourceMemoryRepository(),
-      cipher,
-      factory,
-      new SqlServerIntrospectionService(),
-    );
+    ({ service, connections: factory } = createDataSourceTestContext({ driver: mssqlDriver }));
   });
 
   afterAll(async () => {
