@@ -10,7 +10,7 @@ El administrador puede dar de alta, probar, configurar (conexión, tabla, mapeo 
 
 > Al completar una tarea se marca `[x]` y se añade el hash corto del commit y la fecha, en el mismo commit de la tarea. Las tareas en curso se marcan con 🚧.
 
-- [ ] Task 1: Contenedor SQL Server de desarrollo y pruebas
+- [x] Task 1: Contenedor SQL Server de desarrollo y pruebas (2026-12-03)
 - [ ] Task 2: DTOs compartidos
 - [ ] Task 3: Cifrado de credenciales
 - [ ] Task 4: Modelo y CRUD sin conexión
@@ -42,7 +42,7 @@ Cada tarea sigue TDD (test en rojo → implementación mínima → refactor) y t
 - **Objetivo:** instancia SQL Server reproducible que imite las tablas reales.
 - **Guía:**
   - Añadir a `docker-compose.yml` el servicio `sqlserver` (`mcr.microsoft.com/mssql/server:2022-latest`, `ACCEPT_EULA=Y`, `MSSQL_SA_PASSWORD` con valor por defecto solo para desarrollo, puerto configurable, healthcheck) y `sqlserver-init`, que ejecuta `docker/sqlserver/init.sql` con `sqlcmd -C`.
-  - `init.sql` crea `EXCEPIO_EXT_TEST` con `COMPATIBILITY_LEVEL = 100` y las tablas `dbo.Exception_Manager` y `dbo.Logs` con los tipos de [spec §4](./spec.md#4-datos-de-referencia-entorno-de-desarrollo).
+  - `init.sql` crea `EXCEPIO` con `COMPATIBILITY_LEVEL = 100` y las tablas `dbo.Exception_Manager` y `dbo.Logs` con los tipos de [spec §4](./spec.md#4-datos-de-referencia-entorno-de-desarrollo).
   - ~200 filas sintéticas (sin datos reales): valores `''` y `'0'`, varios `Fk_TypeId`/`Level`/`Fk_PortalId`/`ApplicationContext`, textos con `%`, `_` y `[`, fechas en 14 días.
   - Scripts raíz `pnpm db:mssql:up` y `db:mssql:down`. Documentar `MSSQL_TEST_URL` en `apps/api/.env.example`.
 - **Tests:** ninguno (infraestructura).

@@ -1,10 +1,17 @@
 # ==========================================
 # Docker Compose para Desarrollo Local
-# Solo PostgreSQL - API y Web se ejecutan con pnpm dev
+# PostgreSQL (BD local) y SQL Server (fuente externa de pruebas)
+# API y Web se ejecutan con pnpm dev
 # ==========================================
-# Uso: docker compose up -d
+# Uso:
+#   pnpm db:up          -> solo PostgreSQL
+#   pnpm db:mssql:up    -> SQL Server + carga de docker/sqlserver/init.sql
+#   pnpm db:mssql:down  -> elimina los contenedores de SQL Server
+#
+# Variables opcionales (fichero .env en la raíz o entorno):
+#   MSSQL_SA_PASSWORD  contraseña de sa (por defecto, valor solo para desarrollo)
+#   MSSQL_PORT         puerto publicado en el host (por defecto 1433)
 # ==========================================
-
 services:
   postgres:
     image: postgres:15-alpine
@@ -22,6 +29,51 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Fuente externa de pruebas. Sin volumen: sqlserver-init recrea
+  # EXCEPIO cada vez, así los datos son siempre los mismos.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: excepio-mssql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-Excepio_Dev_2026}"
+      MSSQL_COLLATION: SQL_Latin1_General_CP1_CI_AS
+    ports:
+      - "${MSSQL_PORT:-1433}:1433"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Tarea de un solo uso: crea la base de pruebas y sale.
+  sqlserver-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: excepio-mssql-init
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: "${MSSQL_SA_PASSWORD:-Excepio_Dev_2026}"
+    volumes:
+      - ./docker/sqlserver/init.sql:/init.sql:ro
+    entrypoint:
+      [
+        "/opt/mssql-tools18/bin/sqlcmd",
+        "-C",
+        "-S", "sqlserver",
+        "-U", "sa",
+        "-b",
+        "-f", "65001",
+        "-i", "/init.sql",
+      ]
+    restart: "no"
 
 volumes:
   postgres_data:

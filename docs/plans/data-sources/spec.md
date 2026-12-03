@@ -11,7 +11,7 @@ Hoy la web solo muestra las excepciones guardadas en el PostgreSQL de Excepio. Q
 
 | Fase | Contenido | Resultado visible | Progreso |
 |------|-----------|-------------------|----------|
-| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 0/12 |
+| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 1/12 |
 | 2 | Selector, listado y detalle | Cualquier usuario elige la fuente en la cabecera; `/issues` e `/issues/[id]` funcionan con fuentes externas. El dashboard muestra un aviso si la fuente es externa | 0/7 |
 | 3 | Dashboard | `/dashboard` completo funciona con cualquier fuente | 0/6 |
 | 4 | Pendientes | Mejoras independientes y temas aplazados | 0/9 |
@@ -241,7 +241,7 @@ Endpoints existentes que pasan a aceptar `X-Data-Source`: `GET /exceptions`, `GE
 - **TDD**: test primero en rojo, implementación mínima, refactor.
 - **Unitarios** (Vitest): builder de SQL (texto y parámetros), mapper, zona horaria, cifrado, servicios con repositorios en memoria, componentes y hooks.
 - **Integración API**: patrón actual (`NestFactory` + supertest + repositorios en memoria).
-- **Integración SQL Server**: contenedor `sqlserver` en `docker-compose.yml` con la base `EXCEPIO_EXT_TEST` en compatibilidad 100 y tablas `Exception_Manager` y `Logs` con los tipos reales y ~200 filas sintéticas. Se ejecutan solo si existe `MSSQL_TEST_URL`.
+- **Integración SQL Server**: contenedor `sqlserver` en `docker-compose.yml` con la base `EXCEPIO` en compatibilidad 100 y tablas `Exception_Manager` y `Logs` con los tipos reales y ~200 filas sintéticas. Se ejecutan solo si existe `MSSQL_TEST_URL`.
 - **E2E** (Playwright): se saltan si no hay contenedor.
 
 ## 8. Convenciones
