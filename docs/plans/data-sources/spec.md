@@ -11,7 +11,7 @@ Hoy la web solo muestra las excepciones guardadas en el PostgreSQL de Excepio. Q
 
 | Fase | Contenido | Resultado visible | Progreso |
 |------|-----------|-------------------|----------|
-| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 1/12 |
+| 1 | Configuración de fuentes | El administrador da de alta, prueba, mapea y gestiona fuentes SQL Server, con vista previa de 5 filas | 2/12 |
 | 2 | Selector, listado y detalle | Cualquier usuario elige la fuente en la cabecera; `/issues` e `/issues/[id]` funcionan con fuentes externas. El dashboard muestra un aviso si la fuente es externa | 0/7 |
 | 3 | Dashboard | `/dashboard` completo funciona con cualquier fuente | 0/6 |
 | 4 | Pendientes | Mejoras independientes y temas aplazados | 0/9 |
@@ -251,7 +251,7 @@ Endpoints existentes que pasan a aceptar `X-Data-Source`: `GET /exceptions`, `GE
 - Dependencias con filtro: `pnpm --filter @excepio/api install …`.
 - `pnpm --filter @excepio/api exec prisma migrate dev` tras cada cambio de schema.
 - Textos visibles en los tres idiomas.
-- **Un commit por tarea**, siempre con aprobación previa. Formato: `feat(api): … (fase N, task M)`.
+- **Un commit por tarea**, siempre con aprobación previa. Formato: `tipo(scope): descripción` (p. ej. `feat(api): …`), sin indicar la fase ni la tarea.
 - **Seguimiento**: al empezar una tarea se marca con 🚧 en la sección Progreso de su plan. En el commit de la tarea se marca `[x]` con la fecha, y se actualiza el contador de la tabla de §2. Como el hash no se conoce hasta hacer el commit, se añade en el commit de la tarea siguiente (o en un commit `docs:` al cerrar la fase). Ejemplo: `- [x] Task 3: Cifrado de credenciales — a1b2c3d (2026-12-04)`.
 
 ## 9. Decisiones

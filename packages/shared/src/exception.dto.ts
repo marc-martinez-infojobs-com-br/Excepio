@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const ExceptionSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().min(1),
   platformId: z.number().int(),
   levelId: z.number().int(),
   message: z.string(),
@@ -18,7 +18,7 @@ export type ExceptionDto = z.infer<typeof ExceptionSchema>;
 
 // DTO para una ocurrencia en el historial
 export const OccurrenceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().min(1),
   createdAt: z.string().datetime(),
   userId: z.string().nullable().optional(),
   platformName: z.string(),

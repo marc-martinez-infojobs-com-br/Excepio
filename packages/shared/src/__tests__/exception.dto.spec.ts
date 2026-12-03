@@ -70,12 +70,30 @@ describe('ExceptionDetailSchema', () => {
   });
 
   describe('inherited ExceptionSchema validations', () => {
-    it('should reject invalid UUID for id', () => {
+    it('should accept a non-UUID id from an external data source', () => {
       const result = ExceptionDetailSchema.safeParse({
         ...validExceptionDetail,
-        id: 'not-a-uuid',
+        id: '2137',
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('should reject an empty id', () => {
+      const result = ExceptionDetailSchema.safeParse({
+        ...validExceptionDetail,
+        id: '',
       });
       expect(result.success).toBe(false);
+    });
+
+    it('should accept occurrences with non-UUID ids', () => {
+      const result = ExceptionDetailSchema.safeParse({
+        ...validExceptionDetail,
+        occurrences: [
+          { id: '2137', createdAt: '2024-01-15T10:30:00.000Z', platformName: 'Portal 29' },
+        ],
+      });
+      expect(result.success).toBe(true);
     });
 
     it('should reject missing required fields', () => {
