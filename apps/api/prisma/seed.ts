@@ -297,10 +297,11 @@ function randomElement<T>(array: T[]): T {
   return array[Math.floor(Math.random() * array.length)];
 }
 
-function randomDate(daysBack: number): Date {
+// Fecha aleatoria entre el día 1 del mes anterior y ahora
+function randomDateSincePreviousMonth(): Date {
   const now = new Date();
-  const pastDate = new Date(now.getTime() - Math.random() * daysBack * 24 * 60 * 60 * 1000);
-  return pastDate;
+  const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return new Date(start.getTime() + Math.random() * (now.getTime() - start.getTime()));
 }
 
 function generateMetadata(): Prisma.InputJsonValue | typeof Prisma.JsonNull {
@@ -689,7 +690,7 @@ async function seedExceptions() {
       userAgent: randomElement(USER_AGENTS),
       appVersion: randomElement(APP_VERSIONS),
       metadata: generateMetadata(),
-      createdAt: randomDate(60), // Últimos 60 días para más variedad temporal
+      createdAt: randomDateSincePreviousMonth(), // Mes anterior y mes actual
     });
   }
 
