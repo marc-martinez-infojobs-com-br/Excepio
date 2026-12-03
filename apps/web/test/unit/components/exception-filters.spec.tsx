@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ExceptionFilters } from '@components/exceptions/exception-filters';
@@ -286,6 +286,15 @@ describe('ExceptionFilters', () => {
     });
 
     it('debería llamar onFilterChange con fecha específica al seleccionar un día y aplicar', async () => {
+      // Fecha fija (día 20): el calendario deshabilita los días futuros,
+      // así el día 10 siempre se puede seleccionar. Solo se simula Date para
+      // no interferir con los temporizadores de userEvent.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 0, 20, 12, 0, 0));
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+
       const user = userEvent.setup();
       const onFilterChange = vi.fn();
 

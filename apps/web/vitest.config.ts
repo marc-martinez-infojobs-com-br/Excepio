@@ -9,7 +9,8 @@ export default defineConfig({
     environment: 'jsdom',
     root: './',
     include: ['test/**/*.spec.{ts,tsx}'],
-    exclude: ['node_modules', '.next', 'e2e'],
+    // Los E2E (test/e2e) son de Playwright: se ejecutan con `pnpm test:e2e`
+    exclude: ['node_modules', '.next', 'test/e2e/**'],
     setupFiles: ['./test/setup.ts'],
     coverage: {
       provider: 'v8',
