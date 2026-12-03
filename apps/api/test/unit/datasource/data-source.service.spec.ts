@@ -10,6 +10,8 @@ import { CredentialCipherService } from '@datasource/crypto/credential-cipher.se
 import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
 import { DataSourceUnavailableError } from '@datasource/connection/data-source-unavailable.error';
 import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
+import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
+import { DataSourcePermissionError } from '@datasource/sqlserver/data-source-permission.error';
 
 const PASSWORD = 'Sup3r-Secret!';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -63,7 +65,12 @@ describe('DataSourceService', () => {
     } as ConfigService);
     repository = new DataSourceMemoryRepository();
     fake = new FakeMssqlDriver();
-    service = new DataSourceService(repository, cipher, new MssqlConnectionFactory(fake.driver));
+    service = new DataSourceService(
+      repository,
+      cipher,
+      new MssqlConnectionFactory(fake.driver),
+      new SqlServerIntrospectionService(),
+    );
   });
 
   describe('create', () => {
@@ -342,6 +349,97 @@ describe('DataSourceService', () => {
       await service.delete(created.id);
 
       await expect(service.test(created.id)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('introspection', () => {
+    const { host, port, database, username, password, encrypt, trustServerCertificate } =
+      createDto;
+    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
+    const table = { tableSchema: 'dbo', tableName: 'Exception_Manager' };
+
+    const COLUMNS = [
+      { name: 'Pk_id', sqlType: 'int', maxLength: 4, nullable: false },
+      { name: 'Fk_TypeId', sqlType: 'tinyint', maxLength: 1, nullable: false },
+    ];
+
+    beforeEach(() => {
+      fake.onQuery((text, inputs) => {
+        if (text.includes('sys.columns')) {
+          return inputs.tableName === 'Exception_Manager' ? COLUMNS : [];
+        }
+        if (text.includes('sys.objects')) {
+          return [{ schema: 'dbo', name: 'Exception_Manager', type: 'TABLE' }];
+        }
+        return [
+          { value: '5', count: 75 },
+          { value: '3', count: 25 },
+        ];
+      });
+    });
+
+    it('Given_UnsavedConfig_When_IntrospectTables_Then_UsesTemporaryPool', async () => {
+      const result = await service.introspectTables(connection);
+
+      expect(result).toEqual([{ schema: 'dbo', name: 'Exception_Manager', type: 'TABLE' }]);
+      expect(fake.lastPool.closed).toBe(true);
+    });
+
+    it('Given_DataSourceIdWithoutPassword_When_IntrospectColumns_Then_UsesStoredPassword', async () => {
+      const created = await service.create(createDto);
+      const { password: _p, ...withoutPassword } = connection;
+
+      const result = await service.introspectColumns({
+        ...withoutPassword,
+        ...table,
+        dataSourceId: created.id,
+      });
+
+      expect(result.map((c) => c.name)).toEqual(['Pk_id', 'Fk_TypeId']);
+      expect(fake.lastPool.config.password).toBe(PASSWORD);
+    });
+
+    it('Given_ValidColumn_When_IntrospectDistinctValues_Then_ReturnsValuesWithCount', async () => {
+      const result = await service.introspectDistinctValues({
+        ...connection,
+        ...table,
+        column: 'Fk_TypeId',
+      });
+
+      expect(result).toEqual([
+        { value: '5', count: 75 },
+        { value: '3', count: 25 },
+      ]);
+    });
+
+    it('Given_UnknownDataSourceId_When_IntrospectTables_Then_ThrowsNotFound', async () => {
+      const { password: _p, ...withoutPassword } = connection;
+
+      await expect(
+        service.introspectTables({ ...withoutPassword, dataSourceId: UNKNOWN_ID }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('Given_PermissionDenied_When_IntrospectWithSavedSource_Then_ThrowsPermissionErrorWithName', async () => {
+      const created = await service.create(createDto);
+      fake.failQuery(driverErrors.selectDenied());
+
+      const error = await service
+        .introspectTables({ ...connection, dataSourceId: created.id })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(DataSourcePermissionError);
+      expect((error as DataSourcePermissionError).getResponse()).toEqual(
+        expect.objectContaining({ dataSourceName: createDto.name }),
+      );
+    });
+
+    it('Given_BadCredentials_When_Introspect_Then_Throws503', async () => {
+      fake.failConnect(driverErrors.login());
+
+      await expect(service.introspectTables(connection)).rejects.toThrow(
+        DataSourceUnavailableError,
+      );
     });
   });
 

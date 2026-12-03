@@ -8,6 +8,7 @@ import {
   MssqlConnectionFactory,
   mssqlDriver,
 } from '@datasource/connection/mssql-connection.factory';
+import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 
 @Module({
   controllers: [DataSourceController],
@@ -15,6 +16,7 @@ import {
     DataSourceService,
     CredentialCipherService,
     MssqlConnectionFactory,
+    SqlServerIntrospectionService,
     {
       provide: MSSQL_DRIVER,
       useValue: mssqlDriver,

@@ -3,7 +3,20 @@ import type { MssqlDriver, MssqlPool } from '@datasource/connection/mssql-connec
 
 export const PROBE_RESULT = { compatibilityLevel: 100, productVersion: '16.0.4325.4' };
 
-type Outcome = { error: Error } | { recordset: Record<string, unknown>[] };
+export type QueryInputs = Record<string, unknown>;
+
+/**
+ * Responde a una consulta: filas o un error.
+ * Recibe el texto SQL y los parámetros (request.input).
+ */
+export type QueryHandler = (text: string, inputs: QueryInputs) => Record<string, unknown>[] | Error;
+
+export interface ExecutedQuery {
+  text: string;
+  inputs: QueryInputs;
+}
+
+const probeHandler: QueryHandler = () => [PROBE_RESULT];
 
 /**
  * Pool simulado de mssql. Por defecto conecta y la consulta devuelve PROBE_RESULT.
@@ -12,12 +25,12 @@ export class FakePool {
   connected = false;
   closed = false;
   closeCalls = 0;
-  queries: string[] = [];
+  queries: ExecutedQuery[] = [];
 
   constructor(
     readonly config: sql.config,
     private readonly connectError: Error | null,
-    private readonly queryOutcome: Outcome,
+    private readonly handler: QueryHandler,
   ) {}
 
   async connect(): Promise<this> {
@@ -33,15 +46,30 @@ export class FakePool {
   }
 
   request() {
-    return {
-      input: () => this.request(),
+    const inputs: QueryInputs = {};
+    const request = {
+      input: (name: string, _type: unknown, value?: unknown) => {
+        inputs[name] = value === undefined ? _type : value;
+        return request;
+      },
       query: async (text: string) => {
-        this.queries.push(text);
-        if ('error' in this.queryOutcome) throw this.queryOutcome.error;
-        return { recordset: this.queryOutcome.recordset };
+        this.queries.push({ text, inputs: { ...inputs } });
+        const outcome = this.handler(text, inputs);
+        if (outcome instanceof Error) throw outcome;
+        return { recordset: outcome };
       },
     };
+    return request;
   }
+}
+
+/**
+ * Crea un pool simulado ya conectado, para probar servicios que reciben un pool.
+ */
+export function fakePool(handler: QueryHandler): FakePool & MssqlPool {
+  const pool = new FakePool({} as sql.config, null, handler);
+  pool.connected = true;
+  return pool as unknown as FakePool & MssqlPool;
 }
 
 /**
@@ -50,7 +78,7 @@ export class FakePool {
 export class FakeMssqlDriver {
   pools: FakePool[] = [];
   private connectError: Error | null = null;
-  private queryOutcome: Outcome = { recordset: [PROBE_RESULT] };
+  private handler: QueryHandler = probeHandler;
 
   failConnect(error: Error): this {
     this.connectError = error;
@@ -58,18 +86,23 @@ export class FakeMssqlDriver {
   }
 
   failQuery(error: Error): this {
-    this.queryOutcome = { error };
+    this.handler = () => error;
+    return this;
+  }
+
+  onQuery(handler: QueryHandler): this {
+    this.handler = handler;
     return this;
   }
 
   succeed(): this {
     this.connectError = null;
-    this.queryOutcome = { recordset: [PROBE_RESULT] };
+    this.handler = probeHandler;
     return this;
   }
 
   readonly driver: MssqlDriver = (config) => {
-    const pool = new FakePool(config, this.connectError, this.queryOutcome);
+    const pool = new FakePool(config, this.connectError, this.handler);
     this.pools.push(pool);
     return pool as unknown as MssqlPool;
   };
@@ -77,6 +110,13 @@ export class FakeMssqlDriver {
   get lastPool(): FakePool {
     return this.pools[this.pools.length - 1];
   }
+}
+
+// Error de SQL Server con número (p. ej. 229 = permiso denegado)
+function sqlServerError(message: string, number: number): sql.RequestError {
+  const error = new sql.RequestError(message, 'EREQUEST');
+  (error as unknown as { number: number }).number = number;
+  return error;
 }
 
 // Errores reales del driver, con los códigos observados contra SQL Server 2022
@@ -91,4 +131,9 @@ export const driverErrors = {
   selfSigned: () =>
     new sql.ConnectionError('Failed to connect to localhost:1433 - self-signed certificate', 'ESOCKET'),
   unknown: () => new sql.ConnectionError('Something odd happened', 'EUNKNOWN'),
+  selectDenied: () =>
+    sqlServerError(
+      "The SELECT permission was denied on the object 'Logs', database 'EXCEPIO', schema 'dbo'.",
+      229,
+    ),
 };

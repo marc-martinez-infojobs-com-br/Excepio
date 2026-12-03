@@ -10,6 +10,7 @@ import { DataSourceUnavailableError } from '@datasource/connection/data-source-u
 import { DataSourceService } from '@datasource/data-source.service';
 import { DataSourceMemoryRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
+import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 import { mssqlTestConnection } from '@test/helpers/mssql-test-url';
 
 // Contra el contenedor de `pnpm db:mssql:up`. Se salta si no hay MSSQL_TEST_URL.
@@ -32,7 +33,12 @@ describe.skipIf(!connection)('SQL Server connection (MSSQL_TEST_URL)', () => {
       get: (name: string) => (name === 'DATASOURCE_ENCRYPTION_KEY' ? key : undefined),
     } as ConfigService);
     factory = new MssqlConnectionFactory(mssqlDriver);
-    service = new DataSourceService(new DataSourceMemoryRepository(), cipher, factory);
+    service = new DataSourceService(
+      new DataSourceMemoryRepository(),
+      cipher,
+      factory,
+      new SqlServerIntrospectionService(),
+    );
   });
 
   afterAll(async () => {

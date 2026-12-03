@@ -22,6 +22,7 @@ import { DataSourceMemoryRepository } from '@datasource/repository';
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
 import { MssqlConnectionFactory } from '@datasource/connection/mssql-connection.factory';
 import { FakeMssqlDriver, PROBE_RESULT, driverErrors } from '@test/helpers/fake-mssql-driver';
+import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
 
 const PASSWORD = 'Sup3r-Secret!';
 const BASE = '/api/data-sources';
@@ -97,6 +98,7 @@ describe('DataSource Integration Tests', () => {
       repository,
       cipher,
       new MssqlConnectionFactory(fake.driver),
+      new SqlServerIntrospectionService(),
     );
 
     const moduleRef = await Test.createTestingModule({
@@ -316,6 +318,119 @@ describe('DataSource Integration Tests', () => {
     });
   });
 
+  describe('introspection', () => {
+    const { host, port, database, username, password, encrypt, trustServerCertificate } =
+      createBody;
+    const connection = { host, port, database, username, password, encrypt, trustServerCertificate };
+    const logs = { tableSchema: 'dbo', tableName: 'Logs' };
+
+    beforeEach(() => {
+      fake.onQuery((text, inputs) => {
+        if (text.includes('sys.columns')) {
+          return inputs.tableName === 'Logs'
+            ? [
+                { name: 'Id', sqlType: 'int', maxLength: 4, nullable: false },
+                { name: 'ApplicationContext', sqlType: 'varchar', maxLength: 250, nullable: true },
+              ]
+            : [];
+        }
+        if (text.includes('sys.objects')) return [{ schema: 'dbo', name: 'Logs', type: 'TABLE' }];
+        if (text.includes('[ApplicationContext]')) return [{ value: 'Bra.Api', count: 10 }];
+        return driverErrors.selectDenied();
+      });
+    });
+
+    it('POST /introspect/tables should return the tables', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/tables`)
+        .set(asAdmin())
+        .send(connection);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([{ schema: 'dbo', name: 'Logs', type: 'TABLE' }]);
+    });
+
+    it('POST /introspect/columns should return the columns', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/columns`)
+        .set(asAdmin())
+        .send({ ...connection, ...logs });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([
+        { name: 'Id', sqlType: 'int', maxLength: null, nullable: false },
+        { name: 'ApplicationContext', sqlType: 'varchar', maxLength: 250, nullable: true },
+      ]);
+    });
+
+    it('POST /introspect/columns with an unknown table should return 400 on tableName', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/columns`)
+        .set(asAdmin())
+        .send({ ...connection, tableSchema: 'dbo', tableName: 'NoExiste' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([expect.objectContaining({ field: 'tableName' })]);
+    });
+
+    it('POST /introspect/distinct-values should return values with count', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/distinct-values`)
+        .set(asAdmin())
+        .send({ ...connection, ...logs, column: 'ApplicationContext' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([{ value: 'Bra.Api', count: 10 }]);
+    });
+
+    it('POST /introspect/distinct-values with an unknown column should return 400 on column', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/distinct-values`)
+        .set(asAdmin())
+        .send({ ...connection, ...logs, column: 'NoExiste' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([expect.objectContaining({ field: 'column' })]);
+    });
+
+    it('POST /introspect/distinct-values without SELECT permission should return 403 with code', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/distinct-values`)
+        .set(asAdmin())
+        .send({ ...connection, ...logs, column: 'Id' });
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(
+        expect.objectContaining({ code: 'DATA_SOURCE_PERMISSION_DENIED', dataSourceName: null }),
+      );
+      expectNoPassword(res.body);
+    });
+
+    it('POST /introspect/tables with bad credentials should return 503', async () => {
+      fake.failConnect(driverErrors.login());
+
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/tables`)
+        .set(asAdmin())
+        .send(connection);
+
+      expect(res.status).toBe(503);
+      expect(res.body.reason).toBe('LOGIN_FAILED');
+    });
+
+    it('POST /introspect/columns without tableName should return 400', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`${BASE}/introspect/columns`)
+        .set(asAdmin())
+        .send(connection);
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ field: 'tableName' })]),
+      );
+    });
+  });
+
   describe('as USUARIO', () => {
     const ID = '00000000-0000-4000-8000-000000000000';
 
@@ -328,6 +443,9 @@ describe('DataSource Integration Tests', () => {
       ['POST', `${BASE}/${ID}/activate`],
       ['POST', `${BASE}/test-connection`],
       ['POST', `${BASE}/${ID}/test`],
+      ['POST', `${BASE}/introspect/tables`],
+      ['POST', `${BASE}/introspect/columns`],
+      ['POST', `${BASE}/introspect/distinct-values`],
     ])('%s %s should return 403', async (method, url) => {
       const server = request(app.getHttpServer());
       const req =
@@ -342,6 +460,8 @@ describe('DataSource Integration Tests', () => {
       const res = await req.set(asUser());
 
       expect(res.status).toBe(403);
+      // 403 por rol, no por permisos en la fuente
+      expect(res.body.code).toBeUndefined();
     });
 
     it('should not create anything when USUARIO tries to POST', async () => {

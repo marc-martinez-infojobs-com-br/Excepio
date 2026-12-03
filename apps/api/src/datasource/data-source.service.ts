@@ -1,9 +1,16 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
+  ColumnInfo,
+  ConnectionConfig,
   ConnectionTestRequestDto,
   ConnectionTestResponseDto,
   CreateDataSourceDto,
   DataSourceDto,
+  DistinctValue,
+  DistinctValuesRequestDto,
+  IntrospectColumnsRequestDto,
+  IntrospectTablesRequestDto,
+  TableInfo,
   UpdateDataSourceDto,
 } from '@excepio/shared';
 import { DATA_SOURCE_REPOSITORY } from '@datasource/repository';
@@ -11,10 +18,19 @@ import type { DataSourceRecord, DataSourceRepository } from '@datasource/reposit
 import { CredentialCipherService } from '@datasource/crypto/credential-cipher.service';
 import {
   MssqlConnectionFactory,
+  type MssqlPool,
   type SavedConnection,
 } from '@datasource/connection/mssql-connection.factory';
 import { DataSourceUnavailableError } from '@datasource/connection/data-source-unavailable.error';
 import { probeConnection } from '@datasource/connection/connection-probe';
+import { SqlServerIntrospectionService } from '@datasource/sqlserver/sqlserver-introspection.service';
+import { DataSourcePermissionError } from '@datasource/sqlserver/data-source-permission.error';
+
+/** Configuración sin guardar: con dataSourceId la contraseña puede faltar. */
+type UnsavedConnection = Omit<ConnectionConfig, 'password'> & {
+  password?: string;
+  dataSourceId?: string;
+};
 
 /**
  * Convierte el registro guardado en la respuesta de la API.
@@ -37,6 +53,8 @@ export class DataSourceService {
     private readonly cipher: CredentialCipherService,
     @Inject(MssqlConnectionFactory)
     private readonly connections: MssqlConnectionFactory,
+    @Inject(SqlServerIntrospectionService)
+    private readonly introspection: SqlServerIntrospectionService,
   ) {}
 
   /**
@@ -120,22 +138,73 @@ export class DataSourceService {
    * @throws DataSourceUnavailableError (503) si no se puede conectar
    */
   async testConnection(dto: ConnectionTestRequestDto): Promise<ConnectionTestResponseDto> {
-    const { dataSourceId, password, ...connection } = dto;
+    return this.withUnsavedConnection(dto, probeConnection);
+  }
 
-    let resolvedPassword = password;
+  /**
+   * Tablas y vistas de una configuración sin guardar.
+   * @throws DataSourcePermissionError (403) si el login no puede leer el catálogo
+   */
+  async introspectTables(dto: IntrospectTablesRequestDto): Promise<TableInfo[]> {
+    return this.withUnsavedConnection(dto, (pool) => this.introspection.listTables(pool));
+  }
+
+  /**
+   * Columnas de una tabla con tipo, longitud y nulabilidad.
+   * @throws BadRequestException (tableName) si la tabla no existe
+   */
+  async introspectColumns(dto: IntrospectColumnsRequestDto): Promise<ColumnInfo[]> {
+    return this.withUnsavedConnection(dto, (pool) =>
+      this.introspection.listColumns(pool, dto.tableSchema, dto.tableName),
+    );
+  }
+
+  /**
+   * Los 50 valores más frecuentes de una columna, con su número de filas.
+   * @throws BadRequestException (tableName | column) si no existen
+   */
+  async introspectDistinctValues(dto: DistinctValuesRequestDto): Promise<DistinctValue[]> {
+    return this.withUnsavedConnection(dto, (pool) =>
+      this.introspection.listDistinctValues(pool, dto.tableSchema, dto.tableName, dto.column),
+    );
+  }
+
+  /**
+   * Ejecuta fn con una conexión temporal a partir de una configuración sin guardar.
+   * Con dataSourceId y sin contraseña se usa la contraseña guardada.
+   * @throws NotFoundException si dataSourceId no existe o está eliminada
+   */
+  private async withUnsavedConnection<T>(
+    dto: UnsavedConnection,
+    fn: (pool: MssqlPool) => Promise<T>,
+  ): Promise<T> {
+    let password = dto.password;
     let dataSourceName: string | null = null;
-    if (dataSourceId) {
-      const record = await this.findRecord(dataSourceId);
+    if (dto.dataSourceId) {
+      const record = await this.findRecord(dto.dataSourceId);
       dataSourceName = record.name;
-      resolvedPassword ??= this.cipher.decrypt(record.passwordEncrypted);
+      password ??= this.cipher.decrypt(record.passwordEncrypted);
     }
 
-    // ConnectionTestRequestSchema garantiza la contraseña cuando no hay dataSourceId
-    return this.connections.withTemporaryPool(
-      { ...connection, password: resolvedPassword ?? '' },
-      probeConnection,
-      dataSourceName,
-    );
+    const connection: ConnectionConfig = {
+      host: dto.host,
+      port: dto.port,
+      database: dto.database,
+      username: dto.username,
+      // Los schemas garantizan la contraseña cuando no hay dataSourceId
+      password: password ?? '',
+      encrypt: dto.encrypt,
+      trustServerCertificate: dto.trustServerCertificate,
+    };
+
+    try {
+      return await this.connections.withTemporaryPool(connection, fn, dataSourceName);
+    } catch (error) {
+      if (error instanceof DataSourcePermissionError && dataSourceName) {
+        throw new DataSourcePermissionError(dataSourceName);
+      }
+      throw error;
+    }
   }
 
   /**

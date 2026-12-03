@@ -21,20 +21,33 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  ColumnInfoSchema,
   ConnectionTestRequestSchema,
   ConnectionTestResponseSchema,
   CreateDataSourceSchema,
+  DataSourcePermissionDeniedErrorSchema,
   DataSourceSchema,
   DataSourceUnavailableErrorSchema,
+  DistinctValueSchema,
+  DistinctValuesRequestSchema,
+  IntrospectColumnsRequestSchema,
+  IntrospectTablesRequestSchema,
+  TableInfoSchema,
   UpdateDataSourceSchema,
   UserRole,
   z,
 } from '@excepio/shared';
 import type {
+  ColumnInfo,
   ConnectionTestRequestDto,
   ConnectionTestResponseDto,
   CreateDataSourceDto,
   DataSourceDto,
+  DistinctValue,
+  DistinctValuesRequestDto,
+  IntrospectColumnsRequestDto,
+  IntrospectTablesRequestDto,
+  TableInfo,
   UpdateDataSourceDto,
 } from '@excepio/shared';
 import { JwtAuthGuard } from '@auth/guards/jwt-auth.guard';
@@ -48,6 +61,10 @@ const DATA_SOURCE_RESPONSE = toOpenApiSchema(DataSourceSchema, 'output');
 const DATA_SOURCE_LIST_RESPONSE = toOpenApiSchema(z.array(DataSourceSchema), 'output');
 const CONNECTION_TEST_RESPONSE = toOpenApiSchema(ConnectionTestResponseSchema, 'output');
 const UNAVAILABLE_RESPONSE = toOpenApiSchema(DataSourceUnavailableErrorSchema, 'output');
+const PERMISSION_RESPONSE = toOpenApiSchema(DataSourcePermissionDeniedErrorSchema, 'output');
+const TABLES_RESPONSE = toOpenApiSchema(z.array(TableInfoSchema), 'output');
+const COLUMNS_RESPONSE = toOpenApiSchema(z.array(ColumnInfoSchema), 'output');
+const DISTINCT_VALUES_RESPONSE = toOpenApiSchema(z.array(DistinctValueSchema), 'output');
 
 const ID_PARAM = { name: 'id', type: 'string', format: 'uuid', description: 'ID de la fuente' };
 
@@ -92,6 +109,51 @@ export class DataSourceController {
     @Body(new ZodValidationPipe(ConnectionTestRequestSchema)) dto: ConnectionTestRequestDto,
   ): Promise<ConnectionTestResponseDto> {
     return this.dataSourceService.testConnection(dto);
+  }
+
+  @Post('introspect/tables')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Tablas y vistas de una configuración sin guardar',
+    description: 'Con dataSourceId y sin contraseña se usa la contraseña guardada.',
+  })
+  @ApiBody({ schema: toOpenApiSchema(IntrospectTablesRequestSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Tablas y vistas', schema: TABLES_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos (errores por campo)' })
+  @ApiResponse({ status: 403, description: 'Sin rol ADMINISTRADOR, o el login de la fuente no tiene permisos (code DATA_SOURCE_PERMISSION_DENIED)', schema: PERMISSION_RESPONSE })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async introspectTables(
+    @Body(new ZodValidationPipe(IntrospectTablesRequestSchema)) dto: IntrospectTablesRequestDto,
+  ): Promise<TableInfo[]> {
+    return this.dataSourceService.introspectTables(dto);
+  }
+
+  @Post('introspect/columns')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Columnas de una tabla con tipo, longitud y nulabilidad' })
+  @ApiBody({ schema: toOpenApiSchema(IntrospectColumnsRequestSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Columnas', schema: COLUMNS_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos o la tabla no existe (tableName)' })
+  @ApiResponse({ status: 403, description: 'Sin rol ADMINISTRADOR, o el login de la fuente no tiene permisos', schema: PERMISSION_RESPONSE })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async introspectColumns(
+    @Body(new ZodValidationPipe(IntrospectColumnsRequestSchema)) dto: IntrospectColumnsRequestDto,
+  ): Promise<ColumnInfo[]> {
+    return this.dataSourceService.introspectColumns(dto);
+  }
+
+  @Post('introspect/distinct-values')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Los 50 valores más frecuentes de una columna, con su número de filas' })
+  @ApiBody({ schema: toOpenApiSchema(DistinctValuesRequestSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Valores con recuento', schema: DISTINCT_VALUES_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos, o la tabla o la columna no existen' })
+  @ApiResponse({ status: 403, description: 'Sin rol ADMINISTRADOR, o el login de la fuente no tiene permisos', schema: PERMISSION_RESPONSE })
+  @ApiResponse({ status: 503, description: 'No se puede conectar', schema: UNAVAILABLE_RESPONSE })
+  async introspectDistinctValues(
+    @Body(new ZodValidationPipe(DistinctValuesRequestSchema)) dto: DistinctValuesRequestDto,
+  ): Promise<DistinctValue[]> {
+    return this.dataSourceService.introspectDistinctValues(dto);
   }
 
   @Get(':id')

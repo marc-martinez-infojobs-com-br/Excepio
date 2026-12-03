@@ -8,6 +8,11 @@ import {
   DataSourceSchema,
   DataSourceSummarySchema,
   DataSourceUnavailableErrorSchema,
+  DATA_SOURCE_PERMISSION_DENIED,
+  DataSourcePermissionDeniedErrorSchema,
+  DistinctValuesRequestSchema,
+  IntrospectColumnsRequestSchema,
+  IntrospectTablesRequestSchema,
   PreviewRequestSchema,
   UpdateDataSourceSchema,
 } from '../data-source.dto';
@@ -362,5 +367,84 @@ describe('DataSourceUnavailableErrorSchema', () => {
   it('should reject an unknown reason', () => {
     const result = DataSourceUnavailableErrorSchema.safeParse({ ...error, reason: 'BOOM' });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('Introspection requests', () => {
+  const { password: _omit, ...withoutPassword } = validConnection;
+  const savedId = { dataSourceId: '550e8400-e29b-41d4-a716-446655440000' };
+  const table = { tableSchema: 'dbo', tableName: 'Logs' };
+
+  describe('IntrospectTablesRequestSchema', () => {
+    it('should accept a connection with password', () => {
+      expect(IntrospectTablesRequestSchema.safeParse(validConnection).success).toBe(true);
+    });
+
+    it('should accept a saved data source id without password', () => {
+      const result = IntrospectTablesRequestSchema.safeParse({ ...withoutPassword, ...savedId });
+      expect(result.success).toBe(true);
+    });
+
+    it('should require the password without data source id', () => {
+      const result = IntrospectTablesRequestSchema.safeParse(withoutPassword);
+      expect(issuePaths(result)).toContain('password');
+    });
+  });
+
+  describe('IntrospectColumnsRequestSchema', () => {
+    it('should accept a connection and a table', () => {
+      const result = IntrospectColumnsRequestSchema.safeParse({ ...validConnection, ...table });
+      expect(result.success).toBe(true);
+    });
+
+    it.each(['tableSchema', 'tableName'])('should require %s', (field) => {
+      const { [field as keyof typeof table]: _drop, ...rest } = table;
+      const result = IntrospectColumnsRequestSchema.safeParse({ ...validConnection, ...rest });
+      expect(issuePaths(result)).toContain(field);
+    });
+
+    it('should require the password without data source id', () => {
+      const result = IntrospectColumnsRequestSchema.safeParse({ ...withoutPassword, ...table });
+      expect(issuePaths(result)).toContain('password');
+    });
+
+    it('should reject a table name longer than 128 characters', () => {
+      const result = IntrospectColumnsRequestSchema.safeParse({
+        ...validConnection,
+        ...table,
+        tableName: 'x'.repeat(129),
+      });
+      expect(issuePaths(result)).toContain('tableName');
+    });
+  });
+
+  describe('DistinctValuesRequestSchema', () => {
+    it('should accept a connection, a table and a column', () => {
+      const result = DistinctValuesRequestSchema.safeParse({
+        ...withoutPassword,
+        ...savedId,
+        ...table,
+        column: 'ApplicationContext',
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('should require the column', () => {
+      const result = DistinctValuesRequestSchema.safeParse({ ...validConnection, ...table });
+      expect(issuePaths(result)).toContain('column');
+    });
+  });
+});
+
+describe('DataSourcePermissionDeniedErrorSchema', () => {
+  it('should accept a 403 permission error', () => {
+    const result = DataSourcePermissionDeniedErrorSchema.safeParse({
+      statusCode: 403,
+      error: 'Forbidden',
+      code: DATA_SOURCE_PERMISSION_DENIED,
+      dataSourceName: null,
+      message: 'Sin permisos',
+    });
+    expect(result.success).toBe(true);
   });
 });

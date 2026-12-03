@@ -280,6 +280,52 @@ export const DataSourceUnavailableErrorSchema = z.object({
 export type DataSourceUnavailableErrorDto = z.infer<typeof DataSourceUnavailableErrorSchema>;
 
 // ============================================
+// Error 403: el login de la fuente no tiene permisos (introspección)
+// La web permite seguir con el mapeo manual.
+// ============================================
+
+export const DATA_SOURCE_PERMISSION_DENIED = 'DATA_SOURCE_PERMISSION_DENIED';
+
+export const DataSourcePermissionDeniedErrorSchema = z.object({
+  statusCode: z.literal(403),
+  error: z.string(),
+  code: z.literal(DATA_SOURCE_PERMISSION_DENIED),
+  dataSourceName: z.string().nullable(),
+  message: z.string(),
+});
+
+export type DataSourcePermissionDeniedErrorDto = z.infer<
+  typeof DataSourcePermissionDeniedErrorSchema
+>;
+
+// ============================================
+// Peticiones de introspección
+// ============================================
+
+const TableRefShape = {
+  tableSchema: SqlIdentifierSchema,
+  tableName: SqlIdentifierSchema,
+};
+
+export const IntrospectTablesRequestSchema = z
+  .object(UnsavedConnectionShape)
+  .superRefine(requirePasswordWithoutDataSourceId);
+
+export type IntrospectTablesRequestDto = z.infer<typeof IntrospectTablesRequestSchema>;
+
+export const IntrospectColumnsRequestSchema = z
+  .object({ ...UnsavedConnectionShape, ...TableRefShape })
+  .superRefine(requirePasswordWithoutDataSourceId);
+
+export type IntrospectColumnsRequestDto = z.infer<typeof IntrospectColumnsRequestSchema>;
+
+export const DistinctValuesRequestSchema = z
+  .object({ ...UnsavedConnectionShape, ...TableRefShape, column: SqlIdentifierSchema })
+  .superRefine(requirePasswordWithoutDataSourceId);
+
+export type DistinctValuesRequestDto = z.infer<typeof DistinctValuesRequestSchema>;
+
+// ============================================
 // Vista previa
 // ============================================
 

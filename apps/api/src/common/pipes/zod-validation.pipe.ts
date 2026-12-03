@@ -1,10 +1,9 @@
-import { BadRequestException, PipeTransform } from '@nestjs/common';
+import { PipeTransform } from '@nestjs/common';
 import type { z } from '@excepio/shared';
+import { fieldErrorsException } from '@app/common/errors/field-errors';
+import type { FieldError } from '@app/common/errors/field-errors';
 
-export interface FieldError {
-  field: string;
-  message: string;
-}
+export type { FieldError };
 
 /**
  * Valida el valor con un schema de @excepio/shared.
@@ -22,16 +21,11 @@ export class ZodValidationPipe<T extends z.ZodType> implements PipeTransform {
       return result.data;
     }
 
-    const errors: FieldError[] = result.error.issues.map((issue) => ({
-      field: issue.path.map(String).join('.'),
-      message: issue.message,
-    }));
-
-    throw new BadRequestException({
-      statusCode: 400,
-      error: 'Bad Request',
-      message: errors.map((error) => `${error.field}: ${error.message}`),
-      errors,
-    });
+    throw fieldErrorsException(
+      result.error.issues.map((issue) => ({
+        field: issue.path.map(String).join('.'),
+        message: issue.message,
+      })),
+    );
   }
 }
