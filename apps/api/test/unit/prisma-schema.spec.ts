@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Prisma } from '@prisma/client';
+import { DataSourceType, Prisma } from '@prisma/client';
 
 describe('Prisma Schema', () => {
   it('should have Status model with correct fields', () => {
@@ -38,6 +38,41 @@ describe('Prisma Schema', () => {
     expect(fields).toHaveProperty('appVersion');
     expect(fields).toHaveProperty('metadata');
     expect(fields).toHaveProperty('createdAt');
+  });
+
+  it('should have DataSource model with correct fields', () => {
+    const fields = Prisma.DataSourceScalarFieldEnum;
+    const expected = [
+      'id',
+      'name',
+      'type',
+      'host',
+      'port',
+      'database',
+      'username',
+      'passwordEncrypted',
+      'encrypt',
+      'trustServerCertificate',
+      'tableSchema',
+      'tableName',
+      'timezone',
+      'fieldMapping',
+      'emptyValues',
+      'levelValueMap',
+      'platformValueMap',
+      'statusId',
+      'lastCheckAt',
+      'lastCheckOk',
+      'lastCheckError',
+      'createdAt',
+      'updatedAt',
+    ];
+    expected.forEach((field) => expect(fields).toHaveProperty(field));
+    expect(fields).not.toHaveProperty('password');
+  });
+
+  it('should have DataSourceType enum with SQLSERVER', () => {
+    expect(DataSourceType).toEqual({ SQLSERVER: 'SQLSERVER' });
   });
 
   it('should NOT have Project model', () => {

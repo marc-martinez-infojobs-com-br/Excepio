@@ -10,6 +10,7 @@ import { PlatformModule } from './platform';
 import { ExceptionModule } from './exception';
 import { StatsModule } from './stats';
 import { validate } from './config/env.validation';
+import { DataSourceModule } from '@datasource/data-source.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { validate } from './config/env.validation';
     PlatformModule,
     ExceptionModule,
     StatsModule,
+    DataSourceModule,
   ],
   controllers: [HealthController],
 })

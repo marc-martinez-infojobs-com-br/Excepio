@@ -12,8 +12,8 @@ El administrador puede dar de alta, probar, configurar (conexión, tabla, mapeo 
 
 - [x] Task 1: Contenedor SQL Server de desarrollo y pruebas — d05f6d2 (2026-12-03)
 - [x] Task 2: DTOs compartidos — 449ed4a (2026-12-03)
-- [x] Task 3: Cifrado de credenciales (2026-12-03)
-- [ ] Task 4: Modelo y CRUD sin conexión
+- [x] Task 3: Cifrado de credenciales — 76c0b0c (2026-12-03)
+- [x] Task 4: Modelo y CRUD sin conexión (2026-12-03)
 - [ ] Task 5: Conexión y prueba de conexión
 - [ ] Task 6: Introspección
 - [ ] Task 7: Row mapper, zona horaria y vista previa

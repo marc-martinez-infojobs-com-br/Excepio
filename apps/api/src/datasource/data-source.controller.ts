@@ -1,0 +1,127 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
+  CreateDataSourceSchema,
+  DataSourceSchema,
+  UpdateDataSourceSchema,
+  UserRole,
+  z,
+} from '@excepio/shared';
+import type {
+  CreateDataSourceDto,
+  DataSourceDto,
+  UpdateDataSourceDto,
+} from '@excepio/shared';
+import { JwtAuthGuard } from '@auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@auth/guards/roles.guard';
+import { Roles } from '@auth/decorators/roles.decorator';
+import { ZodValidationPipe } from '@app/common/pipes/zod-validation.pipe';
+import { toOpenApiSchema } from '@app/common/swagger/zod-openapi';
+import { DataSourceService } from '@datasource/data-source.service';
+
+const DATA_SOURCE_RESPONSE = toOpenApiSchema(DataSourceSchema, 'output');
+const DATA_SOURCE_LIST_RESPONSE = toOpenApiSchema(z.array(DataSourceSchema), 'output');
+
+const ID_PARAM = { name: 'id', type: 'string', format: 'uuid', description: 'ID de la fuente' };
+
+/**
+ * Gestión de fuentes de datos externas. Solo ADMINISTRADOR.
+ * Los cuerpos se validan con los schemas de @excepio/shared (ZodValidationPipe).
+ * Ninguna respuesta incluye la contraseña: solo `hasPassword`.
+ */
+@ApiTags('Data Sources')
+@Controller('data-sources')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMINISTRADOR)
+@ApiBearerAuth('JWT-auth')
+@ApiResponse({ status: 401, description: 'No autenticado' })
+@ApiResponse({ status: 403, description: 'Acceso denegado - Solo ADMINISTRADOR' })
+export class DataSourceController {
+  constructor(
+    @Inject(DataSourceService)
+    private readonly dataSourceService: DataSourceService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Obtener todas las fuentes de datos (incluidas las eliminadas)' })
+  @ApiResponse({ status: 200, description: 'Lista de fuentes', schema: DATA_SOURCE_LIST_RESPONSE })
+  async findAll(): Promise<DataSourceDto[]> {
+    return this.dataSourceService.findAll();
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Obtener una fuente de datos por ID' })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Fuente encontrada', schema: DATA_SOURCE_RESPONSE })
+  @ApiResponse({ status: 400, description: 'ID no válido' })
+  @ApiResponse({ status: 404, description: 'Fuente no encontrada o eliminada' })
+  async findById(@Param('id', ParseUUIDPipe) id: string): Promise<DataSourceDto> {
+    return this.dataSourceService.findById(id);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Crear una fuente de datos (la contraseña se guarda cifrada)' })
+  @ApiBody({ schema: toOpenApiSchema(CreateDataSourceSchema, 'input') })
+  @ApiResponse({ status: 201, description: 'Fuente creada', schema: DATA_SOURCE_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos (errores por campo)' })
+  async create(
+    @Body(new ZodValidationPipe(CreateDataSourceSchema)) dto: CreateDataSourceDto,
+  ): Promise<DataSourceDto> {
+    return this.dataSourceService.create(dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Actualizar una fuente de datos (sin contraseña se conserva la guardada)',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiBody({ schema: toOpenApiSchema(UpdateDataSourceSchema, 'input') })
+  @ApiResponse({ status: 200, description: 'Fuente actualizada', schema: DATA_SOURCE_RESPONSE })
+  @ApiResponse({ status: 400, description: 'Datos no válidos (errores por campo)' })
+  @ApiResponse({ status: 404, description: 'Fuente no encontrada o eliminada' })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(UpdateDataSourceSchema)) dto: UpdateDataSourceDto,
+  ): Promise<DataSourceDto> {
+    return this.dataSourceService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Eliminar una fuente de datos (borrado lógico)' })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Fuente eliminada', schema: DATA_SOURCE_RESPONSE })
+  @ApiResponse({ status: 404, description: 'Fuente no encontrada' })
+  async delete(@Param('id', ParseUUIDPipe) id: string): Promise<DataSourceDto> {
+    return this.dataSourceService.delete(id);
+  }
+
+  @Post(':id/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Activar una fuente de datos eliminada' })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Fuente activada', schema: DATA_SOURCE_RESPONSE })
+  @ApiResponse({ status: 404, description: 'Fuente no encontrada' })
+  async activate(@Param('id', ParseUUIDPipe) id: string): Promise<DataSourceDto> {
+    return this.dataSourceService.activate(id);
+  }
+}

@@ -18,6 +18,10 @@ enum UserRole {
   USUARIO
 }
 
+enum DataSourceType {
+  SQLSERVER
+}
+
 // ============================================
 // Tablas de Diccionario
 // ============================================
@@ -27,9 +31,10 @@ model Status {
   name String @unique
 
   // Relaciones
-  levels    Level[]
-  platforms Platform[]
-  users     User[]
+  levels      Level[]
+  platforms   Platform[]
+  users       User[]
+  dataSources DataSource[]
 }
 
 model Level {
@@ -98,4 +103,44 @@ model User {
 
   // Indices
   @@index([email])
+}
+
+// ============================================
+// Fuentes de datos externas
+// Ver docs/plans/data-sources/spec.md §5.2
+// ============================================
+
+model DataSource {
+  id   String         @id @default(uuid())
+  name String
+  type DataSourceType @default(SQLSERVER)
+
+  // Conexión (la contraseña se guarda cifrada: v1:iv:tag:ciphertext)
+  host                   String
+  port                   Int     @default(1433)
+  database               String
+  username               String
+  passwordEncrypted      String
+  encrypt                Boolean @default(true)
+  trustServerCertificate Boolean @default(false)
+
+  // Tabla y mapeo
+  tableSchema      String @default("dbo")
+  tableName        String
+  timezone         String @default("UTC")
+  fieldMapping     Json   @db.JsonB
+  emptyValues      Json   @db.JsonB
+  levelValueMap    Json   @db.JsonB
+  platformValueMap Json   @db.JsonB
+
+  // Estado
+  statusId       Int
+  lastCheckAt    DateTime?
+  lastCheckOk    Boolean?
+  lastCheckError String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relaciones
+  status Status @relation(fields: [statusId], references: [id])
 }
